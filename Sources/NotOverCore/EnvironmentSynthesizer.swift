@@ -1,0 +1,322 @@
+import Foundation
+import NotOverModels
+
+public struct EnvironmentSynthesizer: Sendable {
+    private static let allowUnsupportedAnticheatKey = "NOTOVER_ALLOW_UNSUPPORTED_ANTICHEAT"
+
+    public let paths: AppPaths
+
+    public init(paths: AppPaths = AppPaths()) {
+        self.paths = paths
+    }
+
+    public func synthesizeLaunchPlan(
+        game: GameProfile,
+        bottle: BottleConfig,
+        prefixURL: URL,
+        engine: EngineManifest,
+        engineRootURL: URL
+    ) throws -> LaunchPlan {
+        let standardizedPrefixURL = prefixURL.standardizedFileURL
+        let resolvedEngine = engine.resolvedPaths(rootDirectory: engineRootURL)
+
+        // Block kernel-level anti-cheat unless explicitly overridden.
+        if game.peMetadata.detectedRuntimeTags.contains(.kernelAnticheatUnsupported) {
+            let allowByGame = game.environmentOverrides?[Self.allowUnsupportedAnticheatKey] == "1"
+            let allowByBottle = bottle.environmentOverrides[Self.allowUnsupportedAnticheatKey] == "1"
+            let allowByHost = ProcessInfo.processInfo.environment[Self.allowUnsupportedAnticheatKey] == "1"
+            if !(allowByGame || allowByBottle || allowByHost) {
+                let exeName = URL(fileURLWithPath: game.executablePath).lastPathComponent
+                throw NotOverError.kernelAntiCheatUnsupported(
+                    executableName: exeName.isEmpty ? game.title : exeName,
+                    indicator: RuntimeTag.kernelAnticheatUnsupported.rawValue
+                )
+            }
+        }
+
+        let targetExecutableURL = Self.resolveTargetURL(
+            rawPath: game.executablePath,
+            prefixURL: standardizedPrefixURL,
+            driveMappings: bottle.driveMappings
+        )
+        let workingDirectoryURL: URL
+        if let rawWorkingDir = game.workingDirectory, !rawWorkingDir.isEmpty {
+            workingDirectoryURL = Self.resolveTargetURL(
+                rawPath: rawWorkingDir,
+                prefixURL: standardizedPrefixURL,
+                driveMappings: bottle.driveMappings
+            )
+        } else {
+            workingDirectoryURL = targetExecutableURL.deletingLastPathComponent()
+        }
+
+        var env: [String: String] = [:]
+        env["WINEPREFIX"] = standardizedPrefixURL.path
+        env["WINELOADER"] = resolvedEngine.wineBinaryURL.path
+        env["WINESERVER"] = resolvedEngine.wineserverBinaryURL.path
+        env["WINEDEBUG"] = "-all"
+
+        switch bottle.syncPrimitive {
+        case .msync:
+            env["WINEMSYNC"] = "1"
+        case .esync:
+            env["WINEESYNC"] = "1"
+        case .server:
+            break
+        }
+
+        let wineLibURL = resolvedEngine.rootURL.appendingPathComponent("wine/lib").standardizedFileURL
+        var dyldPaths: [String] = []
+        for candidate in [resolvedEngine.unixLibDirURL.path, wineLibURL.path, "/usr/lib"] where !dyldPaths.contains(candidate) {
+            dyldPaths.append(candidate)
+        }
+        env["DYLD_FALLBACK_LIBRARY_PATH"] = dyldPaths.joined(separator: ":")
+
+        switch game.graphicsRoute.vulkanIcd {
+        case .kosmickrisp:
+            env["VK_ICD_FILENAMES"] = resolvedEngine.vulkanIcdJsonURL.path
+        case .moltenvkFallback:
+            env["VK_ICD_FILENAMES"] = (resolvedEngine.moltenVkFallbackIcdJsonURL ?? resolvedEngine.vulkanIcdJsonURL).path
+        case .none:
+            break
+        }
+
+        if game.graphicsRoute.metalHudEnabled {
+            env["MTL_HUD_ENABLED"] = "1"
+        }
+
+        if game.graphicsRoute.metalFxSpatialScale > 1.0 {
+            env["DXMT_METALFX_SPATIAL_SCALE"] = String(game.graphicsRoute.metalFxSpatialScale)
+        }
+
+        env["WINEDLLOVERRIDES"] = Self.synthesizeDllOverrides(for: game.graphicsRoute.backend)
+
+        if bottle.shaderVaultEnabled {
+            let gameKey: String
+            if let appId = game.steamIntegration.steamAppId, appId > 0 {
+                gameKey = "steam-\(appId)"
+            } else {
+                gameKey = game.gameId.uuidString.lowercased()
+            }
+            let vaultEnv = try ShaderVaultManager(paths: paths).prepareVaultEnvironment(
+                gameKey: gameKey,
+                mesaVersion: engine.components.vulkanDriver.version
+            )
+            for (key, value) in vaultEnv {
+                env[key] = value
+            }
+        }
+
+        var steamAppIdToWrite: Int?
+        switch game.steamIntegration.mode {
+        case .appidFileOnly:
+            if let appId = game.steamIntegration.steamAppId {
+                env["SteamAppId"] = String(appId)
+                env["SteamGameId"] = String(appId)
+                steamAppIdToWrite = appId
+            }
+        case .nativeMacosSteamShim:
+            if let appId = game.steamIntegration.steamAppId {
+                env["SteamAppId"] = String(appId)
+                env["SteamGameId"] = String(appId)
+            }
+        case .none:
+            break
+        }
+
+        // Bottle overrides, followed by per-game overrides (highest precedence).
+        for (key, value) in bottle.environmentOverrides {
+            env[key] = value
+        }
+        if let gameOverrides = game.environmentOverrides {
+            for (key, value) in gameOverrides {
+                env[key] = value
+            }
+        }
+
+        let dllStagingRules = Self.synthesizeDLLStagingRules(
+            backend: game.graphicsRoute.backend,
+            resolvedEngine: resolvedEngine,
+            prefixURL: standardizedPrefixURL
+        )
+
+        return LaunchPlan(
+            gameId: game.gameId,
+            title: game.title,
+            bottleId: bottle.bottleId,
+            engineId: engine.engineId,
+            translationProfile: engine.translationProfile,
+            prefixURL: standardizedPrefixURL,
+            wineExecutableURL: resolvedEngine.wineBinaryURL,
+            wineserverExecutableURL: resolvedEngine.wineserverBinaryURL,
+            targetExecutableURL: targetExecutableURL,
+            workingDirectoryURL: workingDirectoryURL,
+            arguments: game.launchArguments ?? [],
+            environment: env,
+            dllStagingRules: dllStagingRules,
+            steamAppIdToWrite: steamAppIdToWrite,
+            graphicsRoute: game.graphicsRoute
+        )
+    }
+
+    // MARK: - Private Helpers
+
+    private static func synthesizeDllOverrides(for backend: GraphicsBackend) -> String {
+        let base = "mscoree,mshtml="
+        switch backend {
+        case .dxmtD3d11:
+            return "\(base);d3d11,d3d10core,dxgi=n,b"
+        case .dxvkD3d9:
+            return "\(base);d3d9,d3d8=n,b"
+        case .d9mtD3d9:
+            return "\(base);d3d9=n,b"
+        case .vkd3dProtonD3d12:
+            return "\(base);d3d12,d3d12core=n,b"
+        case .winevulkanPassthrough, .zinkOpengl, .wined3dVulkan, .gdiSoftware:
+            return base
+        }
+    }
+
+    private static func synthesizeDLLStagingRules(
+        backend: GraphicsBackend,
+        resolvedEngine: ResolvedEnginePaths,
+        prefixURL: URL
+    ) -> [DLLStagingRule] {
+        let sourceDirURL: URL?
+        let candidateDLLs: [String]
+
+        switch backend {
+        case .dxmtD3d11:
+            sourceDirURL = resolvedEngine.dxmtDllDirURL
+            candidateDLLs = ["d3d11.dll", "d3d10core.dll", "dxgi.dll"]
+        case .dxvkD3d9:
+            sourceDirURL = resolvedEngine.dxvkDllDirURL
+            candidateDLLs = ["d3d9.dll", "d3d8.dll"]
+        case .d9mtD3d9:
+            sourceDirURL = resolvedEngine.d9mtDllDirURL
+            candidateDLLs = ["d3d9.dll"]
+        case .vkd3dProtonD3d12:
+            sourceDirURL = resolvedEngine.vkd3dProtonDllDirURL
+            candidateDLLs = ["d3d12.dll", "d3d12core.dll"]
+        case .winevulkanPassthrough, .zinkOpengl, .wined3dVulkan, .gdiSoftware:
+            return []
+        }
+
+        guard let dllRootURL = sourceDirURL else {
+            return []
+        }
+
+        let fm = FileManager.default
+        let syswow64Present = fm.fileExists(
+            atPath: prefixURL.appendingPathComponent("drive_c/windows/syswow64").path
+        )
+
+        let x64DirURL = dllRootURL.appendingPathComponent("x64", isDirectory: true)
+        let x32DirURL = dllRootURL.appendingPathComponent("x32", isDirectory: true)
+
+        let existingX64DLLs = candidateDLLs.filter {
+            fm.fileExists(atPath: x64DirURL.appendingPathComponent($0).path)
+        }
+        let existingFlatDLLs = candidateDLLs.filter {
+            fm.fileExists(atPath: dllRootURL.appendingPathComponent($0).path)
+        }
+        let existingX32DLLs = candidateDLLs.filter {
+            fm.fileExists(atPath: x32DirURL.appendingPathComponent($0).path)
+        }
+
+        let hasOnDiskArtifacts = !existingX64DLLs.isEmpty || !existingFlatDLLs.isEmpty || !existingX32DLLs.isEmpty
+        var rules: [DLLStagingRule] = []
+
+        if hasOnDiskArtifacts {
+            if !existingX64DLLs.isEmpty {
+                for dll in existingX64DLLs {
+                    rules.append(
+                        DLLStagingRule(
+                            sourceURL: x64DirURL.appendingPathComponent(dll),
+                            destinationSubdirectory: "drive_c/windows/system32",
+                            dllFileName: dll
+                        )
+                    )
+                }
+            } else {
+                for dll in existingFlatDLLs {
+                    rules.append(
+                        DLLStagingRule(
+                            sourceURL: dllRootURL.appendingPathComponent(dll),
+                            destinationSubdirectory: "drive_c/windows/system32",
+                            dllFileName: dll
+                        )
+                    )
+                }
+            }
+
+            if syswow64Present {
+                for dll in existingX32DLLs {
+                    rules.append(
+                        DLLStagingRule(
+                            sourceURL: x32DirURL.appendingPathComponent(dll),
+                            destinationSubdirectory: "drive_c/windows/syswow64",
+                            dllFileName: dll
+                        )
+                    )
+                }
+            }
+        } else {
+            // Pure manifest / virtual path synthesis when engine artifacts are not materialized on disk.
+            for dll in candidateDLLs {
+                rules.append(
+                    DLLStagingRule(
+                        sourceURL: x64DirURL.appendingPathComponent(dll),
+                        destinationSubdirectory: "drive_c/windows/system32",
+                        dllFileName: dll
+                    )
+                )
+            }
+            if syswow64Present {
+                for dll in candidateDLLs {
+                    rules.append(
+                        DLLStagingRule(
+                            sourceURL: x32DirURL.appendingPathComponent(dll),
+                            destinationSubdirectory: "drive_c/windows/syswow64",
+                            dllFileName: dll
+                        )
+                    )
+                }
+            }
+        }
+
+        return rules
+    }
+
+    private static func resolveTargetURL(
+        rawPath: String,
+        prefixURL: URL,
+        driveMappings: [String: String]?
+    ) -> URL {
+        if rawPath.hasPrefix("/") {
+            return URL(fileURLWithPath: rawPath).standardizedFileURL
+        }
+
+        let normalized = rawPath.replacingOccurrences(of: "\\", with: "/")
+        if normalized.count >= 3 {
+            let prefixChars = Array(normalized.prefix(3))
+            if prefixChars[1] == ":" && prefixChars[2] == "/" {
+                let driveKey = "\(prefixChars[0].lowercased()):"
+                let remainder = String(normalized.dropFirst(3))
+                if driveKey == "c:" {
+                    return prefixURL
+                        .appendingPathComponent("drive_c", isDirectory: true)
+                        .appendingPathComponent(remainder)
+                        .standardizedFileURL
+                }
+                if let mapped = driveMappings?.first(where: { $0.key.lowercased() == driveKey })?.value {
+                    return URL(fileURLWithPath: mapped, isDirectory: true)
+                        .appendingPathComponent(remainder)
+                        .standardizedFileURL
+                }
+            }
+        }
+
+        return prefixURL.appendingPathComponent(normalized).standardizedFileURL
+    }
+}

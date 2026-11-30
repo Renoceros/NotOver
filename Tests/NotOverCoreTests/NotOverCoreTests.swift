@@ -1,0 +1,593 @@
+import Foundation
+import Testing
+import NotOverModels
+import NotOverPE
+@testable import NotOverCore
+
+@Suite("NotOverCore Storage, Routing, and Environment Suite")
+struct NotOverCoreTests {
+
+    private func withTemporaryAppPaths(_ body: (AppPaths, URL) async throws -> Void) async throws {
+        let sandboxURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NotOverCoreTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: sandboxURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sandboxURL) }
+
+        let appRoot = sandboxURL.appendingPathComponent("AppSupportNotOver", isDirectory: true)
+        let paths = AppPaths(rootURL: appRoot)
+        try paths.ensureDirectoriesExist()
+        try await body(paths, sandboxURL)
+    }
+
+    private func makeTestEngineManifest(
+        engineId: String = "wine-11.21-arm64ec-fex-2611-r1",
+        profile: TranslationProfile = .arm64ecFex,
+        schemaVersion: String = EngineManifest.currentSchemaVersion,
+        fossVerified: Bool = true,
+        includeDxmt: Bool = true,
+        includeDxvk: Bool = true,
+        includeVkd3d: Bool = true,
+        includeD9mt: Bool = false
+    ) -> EngineManifest {
+        let component = { (name: String, ver: String, license: SPDXLicense) in
+            ComponentDescriptor(
+                name: name,
+                version: ver,
+                spdxLicense: license,
+                upstreamRepo: "https://example.org/\(name)",
+                commitOrTag: ver,
+                peArch: .arm64ec
+            )
+        }
+
+        return EngineManifest(
+            schemaVersion: schemaVersion,
+            engineId: engineId,
+            displayName: "Test Engine \(engineId)",
+            version: "11.21.0",
+            buildDateUtc: "2026-11-30T03:00:00Z",
+            translationProfile: profile,
+            provenance: EngineProvenance(
+                fossOnlyVerified: fossVerified,
+                builderRecipeCommit: "abcdef1234567",
+                archiveSha256: String(repeating: "b", count: 64)
+            ),
+            components: EngineComponents(
+                wine: component("wine", "11.21", .lgpl2_1OrLater),
+                cpuTranslator: component("FEX-darwin", "2611.1", .mit),
+                vulkanDriver: ComponentDescriptor(
+                    name: "KosmicKrisp",
+                    version: "26.3.0",
+                    spdxLicense: .mit,
+                    upstreamRepo: "https://gitlab.freedesktop.org/mesa/mesa",
+                    commitOrTag: "mesa-26.3.0",
+                    peArch: .machoArm64
+                ),
+                graphicsTranslators: GraphicsTranslatorsSpec(
+                    dxmt: includeDxmt ? component("DXMT", "0.80", .mit) : nil,
+                    dxvk: includeDxvk ? component("DXVK", "3.2", .zlib) : nil,
+                    vkd3dProton: includeVkd3d ? component("vkd3d-proton", "2.14", .lgpl2_1OrLater) : nil,
+                    d9mt: includeD9mt ? component("D9MT", "0.2", .lgpl2_1OrLater) : nil
+                )
+            ),
+            paths: EnginePaths(
+                wineBinary: "wine/bin/wine",
+                wineserverBinary: "wine/bin/wineserver",
+                winebootBinary: "wine/bin/wineboot",
+                unixLibDir: "wine/lib/wine/aarch64-unix",
+                fexArm64ecDll: "fex/xtajit64.dll",
+                fexWow64Dll: "fex/xtajit.dll",
+                vulkanIcdJson: "graphics/icd/kosmickrisp_icd.json",
+                moltenVkFallbackIcdJson: "graphics/icd/moltenvk_icd.json",
+                dxmtDllDir: includeDxmt ? "graphics/dxmt" : nil,
+                dxvkDllDir: includeDxvk ? "graphics/dxvk" : nil,
+                vkd3dProtonDllDir: includeVkd3d ? "graphics/vkd3d-proton" : nil,
+                d9mtDllDir: includeD9mt ? "graphics/d9mt" : nil,
+                goldenTemplatePrefixDir: "template-prefix"
+            ),
+            requiredEntitlements: [.allowJit, .allowUnsignedExecutableMemory, .disableLibraryValidation]
+        )
+    }
+
+    // MARK: - AppPaths Containment & Symlink Escape Tests
+
+    @Test("AppPaths creates standard directories and blocks lexical + symlink path escapes")
+    func appPathsContainmentAndSymlinkProtection() async throws {
+        try await withTemporaryAppPaths { paths, sandboxURL in
+            let fm = FileManager.default
+            #expect(fm.fileExists(atPath: paths.enginesDirURL.path))
+            #expect(fm.fileExists(atPath: paths.bottlesDirURL.path))
+            #expect(fm.fileExists(atPath: paths.profilesDirURL.path))
+            #expect(fm.fileExists(atPath: paths.shaderVaultDirURL.path))
+            #expect(fm.fileExists(atPath: paths.logsDirURL.path))
+
+            // Valid child path (even before creation)
+            let validChild = paths.bottlesDirURL.appendingPathComponent("valid-bottle/bottle.json")
+            try paths.validateContainment(candidateURL: validChild, inside: paths.bottlesDirURL)
+
+            // Lexical .. traversal escape
+            let dotDotEscape = paths.bottlesDirURL.appendingPathComponent("../../outside.txt")
+            #expect(throws: NotOverError.self) {
+                try paths.validateContainment(candidateURL: dotDotEscape, inside: paths.bottlesDirURL)
+            }
+
+            // Sibling prefix collision (/Bottles-evil vs /Bottles)
+            let siblingCollision = URL(fileURLWithPath: paths.bottlesDirURL.path + "-evil/file.txt")
+            #expect(throws: NotOverError.self) {
+                try paths.validateContainment(candidateURL: siblingCollision, inside: paths.bottlesDirURL)
+            }
+
+            // Symlink inside Bottles pointing to outside directory
+            let outsideDir = sandboxURL.appendingPathComponent("OutsideSecret", isDirectory: true)
+            try fm.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+
+            let sneakyLink = paths.bottlesDirURL.appendingPathComponent("sneaky-link")
+            try fm.createSymbolicLink(atPath: sneakyLink.path, withDestinationPath: outsideDir.path)
+
+            #expect(throws: NotOverError.self) {
+                try paths.validateContainment(candidateURL: sneakyLink, inside: paths.bottlesDirURL)
+            }
+
+            // Dangling symlink pointing outside
+            let danglingLink = paths.bottlesDirURL.appendingPathComponent("dangling-link")
+            try fm.createSymbolicLink(
+                atPath: danglingLink.path,
+                withDestinationPath: sandboxURL.appendingPathComponent("NonExistentOutside").path
+            )
+            #expect(throws: NotOverError.self) {
+                try paths.validateContainment(candidateURL: danglingLink, inside: paths.bottlesDirURL)
+            }
+        }
+    }
+
+    // MARK: - EngineRegistryActor Tests
+
+    @Test("EngineRegistryActor discovers engines, prefers arm64ec-fex, and validates schemaVersion")
+    func engineRegistryDiscoveryAndDefaultSelection() async throws {
+        try await withTemporaryAppPaths { paths, _ in
+            let registry = EngineRegistryActor(paths: paths)
+            #expect(try await registry.discoverEngines().isEmpty)
+            await #expect(throws: NotOverError.engineNotFound(engineId: "default")) {
+                _ = try await registry.defaultEngine()
+            }
+
+            // Install diagnostic Rosetta engine first
+            let rosettaManifest = makeTestEngineManifest(
+                engineId: "wine-11.21-rosetta-diag",
+                profile: .x86_64RosettaDiagnostic
+            )
+            let rosettaDir = paths.enginesDirURL.appendingPathComponent("01-rosetta", isDirectory: true)
+            try FileManager.default.createDirectory(at: rosettaDir, withIntermediateDirectories: true)
+            try JSONEncoder().encode(rosettaManifest).write(to: rosettaDir.appendingPathComponent("manifest.json"))
+
+            // Fallback when arm64ec-fex is not yet installed
+            let fallbackDefault = try await registry.defaultEngine()
+            #expect(fallbackDefault.manifest.engineId == "wine-11.21-rosetta-diag")
+
+            // Install primary arm64ec-fex engine
+            let arm64ecManifest = makeTestEngineManifest(
+                engineId: "wine-11.21-arm64ec-fex",
+                profile: .arm64ecFex
+            )
+            let arm64ecDir = paths.enginesDirURL.appendingPathComponent("02-arm64ec", isDirectory: true)
+            try FileManager.default.createDirectory(at: arm64ecDir, withIntermediateDirectories: true)
+            try JSONEncoder().encode(arm64ecManifest).write(to: arm64ecDir.appendingPathComponent("manifest.json"))
+
+            let primaryDefault = try await registry.defaultEngine()
+            #expect(primaryDefault.manifest.engineId == "wine-11.21-arm64ec-fex")
+
+            let lookedUp = try await registry.engine(id: "wine-11.21-rosetta-diag")
+            #expect(lookedUp.rootURL == rosettaDir.standardizedFileURL)
+
+            // Schema mismatch rejection
+            let badSchemaManifest = makeTestEngineManifest(
+                engineId: "wine-bad-schema",
+                schemaVersion: "2.0.0"
+            )
+            let badDir = paths.enginesDirURL.appendingPathComponent("03-bad", isDirectory: true)
+            try FileManager.default.createDirectory(at: badDir, withIntermediateDirectories: true)
+            try JSONEncoder().encode(badSchemaManifest).write(to: badDir.appendingPathComponent("manifest.json"))
+
+            await #expect(throws: NotOverError.schemaMismatch(expected: "1.0.0", actual: "2.0.0")) {
+                _ = try await registry.discoverEngines()
+            }
+        }
+    }
+
+    // MARK: - BottleCloneService APFS CoW, Z:\ Quarantine, G:\ Mapping, and Containment
+
+    @Test("BottleCloneService clones Golden Prefix via APFS clonefile(2) in < 50ms, strips Z:, maps G:, and blocks symlink delete escape")
+    func bottleCloneServiceLifecycleAndSecurity() async throws {
+        try await withTemporaryAppPaths { paths, sandboxURL in
+            let fm = FileManager.default
+            let engineManifest = makeTestEngineManifest()
+            let engineRootURL = paths.enginesDirURL.appendingPathComponent(engineManifest.engineId, isDirectory: true)
+            let templatePrefixURL = engineRootURL.appendingPathComponent("template-prefix", isDirectory: true)
+
+            // Populate Golden Template Prefix with system32 file and hostile z: -> / symlink
+            let templateSystem32 = templatePrefixURL.appendingPathComponent("drive_c/windows/system32", isDirectory: true)
+            let templateDosDevices = templatePrefixURL.appendingPathComponent("dosdevices", isDirectory: true)
+            try fm.createDirectory(at: templateSystem32, withIntermediateDirectories: true)
+            try fm.createDirectory(at: templateDosDevices, withIntermediateDirectories: true)
+
+            let seedPayload = Data("ORIGINAL_GOLDEN_NTDLL".utf8)
+            try seedPayload.write(to: templateSystem32.appendingPathComponent("ntdll.dll"))
+            try fm.createSymbolicLink(
+                atPath: templateDosDevices.appendingPathComponent("z:").path,
+                withDestinationPath: "/"
+            )
+            try fm.createSymbolicLink(
+                atPath: templateDosDevices.appendingPathComponent("c:").path,
+                withDestinationPath: "../drive_c"
+            )
+
+            let gameInstallDir = sandboxURL.appendingPathComponent("Games/PicoParkClassic", isDirectory: true)
+            try fm.createDirectory(at: gameInstallDir, withIntermediateDirectories: true)
+
+            let service = BottleCloneService(paths: paths)
+
+            // Measure APFS clonefile(2) bottle creation latency
+            let clock = ContinuousClock()
+            var createdResult: (config: BottleConfig, bottleRootURL: URL, prefixURL: URL)?
+            let elapsed = try clock.measure {
+                createdResult = try service.createBottle(
+                    displayName: "Pico Park Bottle",
+                    engine: engineManifest,
+                    engineRootURL: engineRootURL,
+                    windowsVersion: .win10,
+                    gameDirectoryToMap: gameInstallDir
+                )
+            }
+            let elapsedMs = Double(elapsed.components.seconds) * 1000.0
+                + Double(elapsed.components.attoseconds) / 1_000_000_000_000_000.0
+            #expect(elapsedMs < 50.0)
+
+            let created = try #require(createdResult)
+            #expect(created.config.displayName == "Pico Park Bottle")
+            #expect(created.config.clonedFromTemplateSha256 == engineManifest.provenance.archiveSha256)
+            #expect(created.config.driveMappings?["g:"] == gameInstallDir.standardizedFileURL.path)
+
+            // Verify Z:\ quarantine removed z: symlink
+            let zLinkPath = created.prefixURL.appendingPathComponent("dosdevices/z:").path
+            #expect((try? fm.attributesOfItem(atPath: zLinkPath)) == nil)
+
+            // Verify C:\ points to ../drive_c and G:\ points to gameInstallDir
+            let cDest = try fm.destinationOfSymbolicLink(
+                atPath: created.prefixURL.appendingPathComponent("dosdevices/c:").path
+            )
+            #expect(cDest == "../drive_c")
+
+            let gDest = try fm.destinationOfSymbolicLink(
+                atPath: created.prefixURL.appendingPathComponent("dosdevices/g:").path
+            )
+            #expect(gDest == gameInstallDir.standardizedFileURL.path)
+
+            // Verify CoW isolation: mutating bottle ntdll.dll does not alter template ntdll.dll
+            let clonedNtdll = created.prefixURL.appendingPathComponent("drive_c/windows/system32/ntdll.dll")
+            try Data("MUTATED_IN_BOTTLE".utf8).write(to: clonedNtdll)
+            let goldenDataAfterMutation = try Data(contentsOf: templateSystem32.appendingPathComponent("ntdll.dll"))
+            #expect(goldenDataAfterMutation == seedPayload)
+
+            // Verify CRUD (list, load, save, delete)
+            #expect(try service.listBottles().count == 1)
+            var loaded = try service.loadBottle(id: created.config.bottleId).config
+            loaded.syncPrimitive = .esync
+            try service.saveBottle(loaded)
+            #expect(try service.loadBottle(id: created.config.bottleId).config.syncPrimitive == .esync)
+
+            try service.deleteBottle(id: created.config.bottleId)
+            #expect(try service.listBottles().isEmpty)
+
+            // Verify synthetic fallback when Golden Template Prefix directory does not exist on disk
+            let unmaterializedEngineRoot = sandboxURL.appendingPathComponent("UnmaterializedEngine", isDirectory: true)
+            let fallbackBottle = try service.createBottle(
+                displayName: "Synthetic Fallback Bottle",
+                engine: engineManifest,
+                engineRootURL: unmaterializedEngineRoot
+            )
+            #expect(fm.fileExists(atPath: fallbackBottle.prefixURL.appendingPathComponent("drive_c").path))
+            #expect(fm.fileExists(atPath: fallbackBottle.prefixURL.appendingPathComponent("dosdevices").path))
+            #expect(fallbackBottle.config.clonedFromTemplateSha256 == nil)
+
+            // Verify symlink escape rejection on deleteBottle
+            let victimDir = sandboxURL.appendingPathComponent("ProtectedHostFolder", isDirectory: true)
+            try fm.createDirectory(at: victimDir, withIntermediateDirectories: true)
+            let victimMarker = victimDir.appendingPathComponent("keep.txt")
+            try Data("SAFE".utf8).write(to: victimMarker)
+
+            let rogueId = UUID()
+            let rogueBottlePath = paths.bottlesDirURL.appendingPathComponent(rogueId.uuidString)
+            try fm.createSymbolicLink(atPath: rogueBottlePath.path, withDestinationPath: victimDir.path)
+
+            #expect(throws: NotOverError.self) {
+                try service.deleteBottle(id: rogueId)
+            }
+            #expect(fm.fileExists(atPath: victimMarker.path))
+        }
+    }
+
+    // MARK: - GraphicsRouter Priority & Fallback Matrix
+
+    @Test("GraphicsRouter enforces priority matrix, engine capability fallbacks, and manual overrides")
+    func graphicsRouterPriorityMatrix() {
+        let router = GraphicsRouter()
+        let fullEngine = makeTestEngineManifest(
+            includeDxmt: true,
+            includeDxvk: true,
+            includeVkd3d: true,
+            includeD9mt: true
+        )
+        let bareEngine = makeTestEngineManifest(
+            includeDxmt: false,
+            includeDxvk: false,
+            includeVkd3d: false,
+            includeD9mt: false
+        )
+        let d9mtOnlyEngine = makeTestEngineManifest(
+            includeDxmt: false,
+            includeDxvk: false,
+            includeVkd3d: false,
+            includeD9mt: true
+        )
+
+        func meta(_ apis: [GraphicsAPI]) -> PEMetadata {
+            PEMetadata(
+                machine: .x86_64,
+                is64Bit: true,
+                subsystem: .windowsGui,
+                sectionAlignmentBytes: 4096,
+                importedGraphicsApis: apis,
+                detectedRuntimeTags: [.customNative]
+            )
+        }
+
+        // 1. Vulkan beats D3D12 / D3D11
+        let vulkanRoute = router.resolveRoute(for: meta([.d3d11, .d3d12, .vulkan]), engine: fullEngine)
+        #expect(vulkanRoute.backend == .winevulkanPassthrough)
+        #expect(vulkanRoute.vulkanIcd == .kosmickrisp)
+
+        // 2. D3D12 beats D3D11, falls back to wined3dVulkan when vkd3d-proton absent
+        let d3d12Route = router.resolveRoute(for: meta([.d3d11, .d3d12, .dxgi]), engine: fullEngine)
+        #expect(d3d12Route.backend == .vkd3dProtonD3d12)
+        #expect(d3d12Route.vulkanIcd == .kosmickrisp)
+        #expect(router.resolveRoute(for: meta([.d3d12]), engine: bareEngine).backend == .wined3dVulkan)
+
+        // 3. D3D11 / D3D10 selects 1-Hop DXMT with vulkanIcd == .none
+        let d3d11Route = router.resolveRoute(for: meta([.d3d9, .d3d11, .dxgi]), engine: fullEngine)
+        #expect(d3d11Route.backend == .dxmtD3d11)
+        #expect(d3d11Route.vulkanIcd == .none)
+        #expect(router.resolveRoute(for: meta([.d3d10]), engine: bareEngine).backend == .wined3dVulkan)
+
+        // 4. D3D9 / D3D8 selects DXVK -> D9MT -> WineD3D
+        let d3d9Dxvk = router.resolveRoute(for: meta([.d3d9]), engine: fullEngine)
+        #expect(d3d9Dxvk.backend == .dxvkD3d9)
+        #expect(d3d9Dxvk.vulkanIcd == .kosmickrisp)
+
+        let d3d9D9mt = router.resolveRoute(for: meta([.d3d8]), engine: d9mtOnlyEngine)
+        #expect(d3d9D9mt.backend == .d9mtD3d9)
+        #expect(d3d9D9mt.vulkanIcd == .none)
+
+        #expect(router.resolveRoute(for: meta([.d3d9]), engine: bareEngine).backend == .wined3dVulkan)
+
+        // 5. OpenGL selects Mesa Zink + KosmicKrisp
+        let glRoute = router.resolveRoute(for: meta([.opengl]), engine: fullEngine)
+        #expect(glRoute.backend == .zinkOpengl)
+        #expect(glRoute.vulkanIcd == .kosmickrisp)
+
+        // 6. GDI-only selects gdiSoftware with vulkanIcd == .none
+        let gdiRoute = router.resolveRoute(for: meta([.gdiOnly]), engine: fullEngine)
+        #expect(gdiRoute.backend == .gdiSoftware)
+        #expect(gdiRoute.vulkanIcd == .none)
+
+        // 7. Manual override preserved verbatim
+        let manual = GraphicsRoute(
+            selectionMode: .manualOverride,
+            backend: .d9mtD3d9,
+            vulkanIcd: .none,
+            metalHudEnabled: true,
+            metalFxSpatialScale: 1.5
+        )
+        let preserved = router.resolveRoute(for: meta([.vulkan, .d3d12]), engine: fullEngine, existingRoute: manual)
+        #expect(preserved == manual)
+    }
+
+    // MARK: - ShaderVaultManager & EnvironmentSynthesizer Tests
+
+    @Test("EnvironmentSynthesizer builds clean LaunchPlan, stages x64/x32 DLLs, wires ShaderVault + SteamAppId, and blocks kernel anti-cheat")
+    func environmentSynthesizerAndAntiCheatGate() async throws {
+        try await withTemporaryAppPaths { paths, sandboxURL in
+            let fm = FileManager.default
+            let engine = makeTestEngineManifest()
+            let engineRootURL = paths.enginesDirURL.appendingPathComponent(engine.engineId, isDirectory: true)
+
+            // Create prefix with both system32 and syswow64 to verify dual-arch DLL staging
+            let prefixURL = sandboxURL.appendingPathComponent("TestPrefix", isDirectory: true)
+            try fm.createDirectory(
+                at: prefixURL.appendingPathComponent("drive_c/windows/system32"),
+                withIntermediateDirectories: true
+            )
+            try fm.createDirectory(
+                at: prefixURL.appendingPathComponent("drive_c/windows/syswow64"),
+                withIntermediateDirectories: true
+            )
+
+            let bottle = BottleConfig(
+                displayName: "Pico Park Bottle",
+                engineId: engine.engineId,
+                syncPrimitive: .msync,
+                shaderVaultEnabled: true,
+                environmentOverrides: [
+                    "WINEDEBUG": "err+all",
+                    "SHARED_KEY": "from_bottle"
+                ]
+            )
+
+            let picoParkGame = GameProfile(
+                title: "PICO PARK: Classic Edition",
+                bottleId: bottle.bottleId,
+                executablePath: "/Games/PicoPark/pico_park.exe",
+                launchArguments: ["-windowed"],
+                ladderRung: 1,
+                peMetadata: PEMetadata(
+                    machine: .x86_64,
+                    is64Bit: true,
+                    subsystem: .windowsGui,
+                    sectionAlignmentBytes: 4096,
+                    importedGraphicsApis: [.d3d9],
+                    detectedRuntimeTags: [.customNative, .steamworks64, .xinput]
+                ),
+                graphicsRoute: GraphicsRoute(
+                    selectionMode: .autoFromPe,
+                    backend: .dxvkD3d9,
+                    vulkanIcd: .kosmickrisp,
+                    metalHudEnabled: true,
+                    metalFxSpatialScale: 1.5
+                ),
+                steamIntegration: SteamIntegration(
+                    mode: .appidFileOnly,
+                    steamAppId: 461040
+                ),
+                environmentOverrides: [
+                    "SHARED_KEY": "from_game"
+                ]
+            )
+
+            let synthesizer = EnvironmentSynthesizer(paths: paths)
+            let plan = try synthesizer.synthesizeLaunchPlan(
+                game: picoParkGame,
+                bottle: bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRootURL
+            )
+
+            #expect(plan.steamAppIdToWrite == 461040)
+            #expect(plan.arguments == ["-windowed"])
+            #expect(plan.environment["WINEPREFIX"] == prefixURL.standardizedFileURL.path)
+            #expect(plan.environment["WINEMSYNC"] == "1")
+            #expect(plan.environment["WINEDLLOVERRIDES"] == "mscoree,mshtml=;d3d9,d3d8=n,b")
+            #expect(plan.environment["VK_ICD_FILENAMES"]?.hasSuffix("graphics/icd/kosmickrisp_icd.json") == true)
+            #expect(plan.environment["MTL_HUD_ENABLED"] == "1")
+            #expect(plan.environment["DXMT_METALFX_SPATIAL_SCALE"] == "1.5")
+            #expect(plan.environment["SteamAppId"] == "461040")
+            #expect(plan.environment["SteamGameId"] == "461040")
+            #expect(plan.environment["WINEDEBUG"] == "err+all")
+            #expect(plan.environment["SHARED_KEY"] == "from_game")
+            #expect(plan.environment["MESA_SHADER_CACHE_DIR"]?.contains("ShaderVault/kosmickrisp/26.3.0") == true)
+            #expect(plan.environment["DXVK_STATE_CACHE_PATH"]?.contains("ShaderVault/dxvk/steam-461040") == true)
+            #expect(plan.environment["DXMT_SHADER_CACHE_DIR"]?.contains("ShaderVault/dxmt/steam-461040") == true)
+            #expect(plan.environment["VKD3D_SHADER_CACHE_PATH"]?.contains("ShaderVault/vkd3d-proton/steam-461040") == true)
+
+            // Verify both system32 (x64) and syswow64 (x32) DXVK DLL rules were emitted
+            #expect(plan.dllStagingRules.count == 4)
+            #expect(plan.dllStagingRules.contains {
+                $0.destinationSubdirectory == "drive_c/windows/system32" && $0.dllFileName == "d3d9.dll"
+            })
+            #expect(plan.dllStagingRules.contains {
+                $0.destinationSubdirectory == "drive_c/windows/syswow64" && $0.dllFileName == "d3d9.dll"
+            })
+
+            // Verify DXMT route omits VK_ICD_FILENAMES when vulkanIcd == .none
+            var dxmtGame = picoParkGame
+            dxmtGame.graphicsRoute = GraphicsRoute(backend: .dxmtD3d11, vulkanIcd: .none)
+            let dxmtPlan = try synthesizer.synthesizeLaunchPlan(
+                game: dxmtGame,
+                bottle: bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRootURL
+            )
+            #expect(dxmtPlan.environment["VK_ICD_FILENAMES"] == nil)
+            #expect(dxmtPlan.environment["WINEDLLOVERRIDES"] == "mscoree,mshtml=;d3d11,d3d10core,dxgi=n,b")
+
+            // Verify Kernel Anti-Cheat block and explicit env override escape hatch
+            var anticheatGame = picoParkGame
+            anticheatGame.peMetadata.detectedRuntimeTags.append(.kernelAnticheatUnsupported)
+            #expect(throws: NotOverError.self) {
+                _ = try synthesizer.synthesizeLaunchPlan(
+                    game: anticheatGame,
+                    bottle: bottle,
+                    prefixURL: prefixURL,
+                    engine: engine,
+                    engineRootURL: engineRootURL
+                )
+            }
+
+            anticheatGame.environmentOverrides = ["NOTOVER_ALLOW_UNSUPPORTED_ANTICHEAT": "1"]
+            let allowedPlan = try synthesizer.synthesizeLaunchPlan(
+                game: anticheatGame,
+                bottle: bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRootURL
+            )
+            #expect(allowedPlan.gameId == anticheatGame.gameId)
+        }
+    }
+
+    // MARK: - GameCatalogStore CRUD Tests
+
+    @Test("GameCatalogStore persists, lists in deterministic rung order, loads, and deletes GameProfiles")
+    func gameCatalogStoreCRUD() async throws {
+        try await withTemporaryAppPaths { paths, _ in
+            let store = GameCatalogStore(paths: paths)
+            #expect(try await store.listGames().isEmpty)
+
+            let bottleId = UUID()
+            let baseMeta = PEMetadata(
+                machine: .x86_64,
+                is64Bit: true,
+                subsystem: .windowsGui,
+                sectionAlignmentBytes: 4096,
+                importedGraphicsApis: [.d3d11],
+                detectedRuntimeTags: [.unityIl2cpp]
+            )
+            let baseRoute = GraphicsRoute(backend: .dxmtD3d11, vulkanIcd: .none)
+
+            let rung3Game = GameProfile(
+                title: "Hollow Unity Title",
+                bottleId: bottleId,
+                executablePath: "/Games/Hollow/Hollow.exe",
+                ladderRung: 3,
+                peMetadata: baseMeta,
+                graphicsRoute: baseRoute
+            )
+            let rung1Game = GameProfile(
+                title: "PICO PARK: Classic Edition",
+                bottleId: bottleId,
+                executablePath: "/Games/Pico/pico_park.exe",
+                ladderRung: 1,
+                peMetadata: baseMeta,
+                graphicsRoute: GraphicsRoute(backend: .dxvkD3d9, vulkanIcd: .kosmickrisp)
+            )
+
+            try await store.saveGame(rung3Game)
+            try await store.saveGame(rung1Game)
+
+            let listed = try await store.listGames()
+            #expect(listed.map(\.gameId) == [rung1Game.gameId, rung3Game.gameId])
+
+            var loaded = try await store.loadGame(id: rung1Game.gameId)
+            #expect(loaded == rung1Game)
+
+            loaded.latestBenchmark = BenchmarkRecord(
+                recordedAtUtc: "2026-11-30T04:00:00Z",
+                coldLaunchMs: 1120,
+                steadyStateFps: 60.0,
+                peakRssMb: 284.5,
+                cleanShutdownVerified: true,
+                status: .verifiedGold
+            )
+            try await store.saveGame(loaded)
+            #expect(try await store.loadGame(id: rung1Game.gameId).latestBenchmark?.status == .verifiedGold)
+
+            try await store.deleteGame(id: rung1Game.gameId)
+            await #expect(throws: NotOverError.gameNotFound(gameId: rung1Game.gameId)) {
+                _ = try await store.loadGame(id: rung1Game.gameId)
+            }
+            await #expect(throws: NotOverError.gameNotFound(gameId: rung1Game.gameId)) {
+                try await store.deleteGame(id: rung1Game.gameId)
+            }
+        }
+    }
+}
