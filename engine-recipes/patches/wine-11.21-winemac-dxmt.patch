@@ -1,15 +1,43 @@
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -3607,6 +3607,16 @@
+ }
+ }
+ 
++WineContentView *macdrv_window_get_content_view(WineWindow *window)
++{
++    __block WineContentView *view = nil;
++    if (!window) return nil;
++    OnMainThread(^{
++        view = (WineContentView *)[window contentView];
++    });
++    return view;
++}
++
+ WineMetalView *macdrv_view_create_metal_view(WineContentView *view, id<MTLDevice> device)
+ {
+     __block WineMetalView *metalView;
 --- a/dlls/winemac.drv/macdrv_main.c
 +++ b/dlls/winemac.drv/macdrv_main.c
-@@ -594,6 +594,75 @@
+@@ -26,6 +26,7 @@
+ #include "config.h"
+ #include "macdrv.h"
+ 
++#include <dlfcn.h>
+ #include <Security/AuthSession.h>
+ #include <IOKit/pwr_mgt/IOPMLib.h>
+ 
+@@ -594,6 +595,93 @@
  }
  
  
 +/*
 + * NotOver FOSS DXMT Bridge (Wine 11.21 -> 3Shain/dxmt v0.80+):
-+ * Exports macdrv_functions with Wine 11 macdrv_win_data layout adaptation
-+ * (mapping Wine 11 client_view at offset 16 to DXMT client_cocoa_view at offset 24)
-+ * so winemetal.so can attach CAMetalLayer views to Win32 HWNDs cleanly.
++ * Exports _macdrv_functions, promotes winemac.so to RTLD_GLOBAL for dlsym(RTLD_DEFAULT),
++ * and falls back to [cocoa_window contentView] when Wine 11 client_view is NULL.
 + */
++extern WineContentView *macdrv_window_get_content_view(WineWindow *window);
++
 +struct dxmt_macdrv_win_data
 +{
 +    HWND                    hwnd;
@@ -36,8 +64,17 @@
 +static struct dxmt_macdrv_win_data *dxmt_get_win_data(HWND hwnd)
 +{
 +    struct macdrv_win_data *real = get_win_data(hwnd);
++    WineContentView *view;
 +    struct dxmt_macdrv_win_data *wrap;
 +    if (!real) return NULL;
++    view = real->client_view;
++    if (!view && real->cocoa_window)
++        view = macdrv_window_get_content_view(real->cocoa_window);
++    if (!view)
++    {
++        release_win_data(real);
++        return NULL;
++    }
 +    wrap = malloc(sizeof(*wrap));
 +    if (!wrap)
 +    {
@@ -46,8 +83,8 @@
 +    }
 +    wrap->hwnd = real->hwnd;
 +    wrap->cocoa_window = real->cocoa_window;
-+    wrap->cocoa_view = real->client_view;
-+    wrap->client_cocoa_view = real->client_view;
++    wrap->cocoa_view = view;
++    wrap->client_cocoa_view = view;
 +    wrap->real_data = real;
 +    return wrap;
 +}
@@ -59,7 +96,7 @@
 +    free(wrap);
 +}
 +
-+DECLSPEC_EXPORT struct dxmt_macdrv_functions_t macdrv_functions =
++DECLSPEC_EXPORT __attribute__((visibility("default"))) struct dxmt_macdrv_functions_t macdrv_functions =
 +{
 +    NULL,
 +    dxmt_get_win_data,
@@ -72,6 +109,14 @@
 +    macdrv_view_release_metal_view,
 +    NULL,
 +};
++
++__attribute__((constructor))
++static void notover_promote_winemac_global(void)
++{
++    Dl_info info;
++    if (dladdr(&macdrv_functions, &info) && info.dli_fname)
++        dlopen(info.dli_fname, RTLD_NOLOAD | RTLD_NOW | RTLD_GLOBAL);
++}
 +
  const unixlib_entry_t __wine_unix_call_funcs[] =
  {

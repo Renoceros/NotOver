@@ -133,9 +133,9 @@ touch -t 209901010000 "$BUILD_DIR/dlls/ntdll/ntdll.so" "$BUILD_DIR/dlls/win32u/w
 make -C "$BUILD_DIR" -j"$NCPU" dlls/winemac.drv/winemac.so
 
 BUILT_SO="$BUILD_DIR/dlls/winemac.drv/winemac.so"
-if ! nm -gU "$BUILT_SO" | grep -q "_macdrv_functions"; then
+if ! xcrun dyld_info -exports "$BUILT_SO" | grep -q " _macdrv_functions$"; then
   echo "[FAIL] Built winemac.so does not export _macdrv_functions!" >&2
-  nm -gU "$BUILT_SO" >&2
+  xcrun dyld_info -exports "$BUILT_SO" >&2
   exit 1
 fi
 
