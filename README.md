@@ -48,7 +48,7 @@ Development follows a strict 6-cycle empirical escalation ladder:
 1. **Rung 0 (Cycle 0):** Synthetic `llvm-mingw` PE32/PE32+ probes, `vkcube`, and D3D9 (`DXVK+KosmicKrisp`) / D3D11 (`DXMT`) smoke tests (`[VERIFIED 4/4]`).
 2. **Rung 1 — MMMVP (Cycle 1):** **`Papers, Please`** (`PapersPlease.exe`, Steam AppID `239030`, x86_64 Unity IL2CPP DirectX 11 via 1-hop **DXMT -> Metal 4**; replaces retired Pico Park Classic, with D3D9 DXVK+KosmicKrisp also verified) — `[VERIFIED]`.
 3. **Rung 2 (Cycle 2):** 2D & 32-bit `WoW64` Indie titles (`shapez.io`, legacy 32-bit `i386` titles).
-4. **Rung 3 (Cycle 3):** Multithreaded Unity & 3D DirectX 11 titles via 1-hop **DXMT** (`Overcooked! 2`, `Bloons TD 6`, `Oxygen Not Included`, `House Flipper`).
+4. **Rung 3 (Cycle 3):** Multithreaded Unity & 3D DirectX 11 titles via 1-hop **DXMT** (**`Overcooked! 2`** `crossplay_branch` `x86_64` — `[VERIFIED]`; `Bloons TD 6`, `Oxygen Not Included`, `House Flipper` pending).
 5. **Rung 4 (Cycle 4):** Modern AAA DirectX 12 titles via **vkd3d-proton + KosmicKrisp** on Metal 4 (`HITMAN 3`).
 6. **Rung 5 (Cycle 5):** Zero-bloat Native macOS `Steam.app` Play integration (`compatibilitytools.d` + `NotOverSteamShim` / `lsteamclient` IPC, `0 MB` Windows `steamwebhelper.exe` overhead).
 
