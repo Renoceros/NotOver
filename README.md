@@ -17,6 +17,15 @@
 
 ---
 
+## TL;DR Disclosure (Target Reader: Power Users)
+
+`NotOver` is an **early-stage, power-user FOSS orchestrator**—not a turnkey `Proton` or `CrossOver` replacement yet. Expect to assemble your Engine Bundle locally (`engine-recipes/assemble-engine-bundle.sh`), inspect logs/DLL overrides when a title misbehaves, and fetch Windows Steam depots via QR (`DepotDownloader`). See [Known Gaps, Caveats & Engineering Reality Check](#known-gaps-caveats--engineering-reality-check) below for full technical details.
+
+- **Optimal Use Case:** Single-player or DRM-free `x86_64` **DirectX 11, DirectX 9, or OpenGL** Windows titles (e.g., indie/mid-weight Unity or custom-engine games without third-party launchers or kernel anti-cheat) where you want 1-hop `DXMT -> Metal 4` translation, instant APFS CoW bottles, strict `Z:\` host quarantine, and zero Linux VM overhead.
+- **Worst Use Case:** **DirectX 12 AAA games** (currently blocked on upstream Mesa `KosmicKrisp` lacking `VK_EXT_transform_feedback` / `VK_EXT_dynamic_rendering_unused_attachments`), **kernel anti-cheat multiplayer** (Vanguard, BattlEye, EAC kernel, Ricochet), **live-service/WebView2 launchers** (EA App, Ubisoft Connect, Battle.net, Xbox Live SSO), **Denuvo/VMProtect DRM**, or games requiring full **Steamworks online/Cloud/Friends** (`NotOverSteamShim` is currently a minimal IPC stub).
+
+---
+
 ## Core Architectural Differentiators
 
 | Capability | Technical Mechanism |
