@@ -199,13 +199,24 @@ run_probe "5/6 opengl_smoke.exe (x86_64 OpenGL WGL)" \
   WINEDLLOVERRIDES="mscoree,mshtml="
 OPENGL_MS="$LAST_PROBE_MS"
 
-run_probe "6/6 d3d11_smoke.exe (DXMT 0.80 1-Hop -> Metal 4)" \
+run_probe "6/7 d3d11_smoke.exe (DXMT 0.80 1-Hop -> Metal 4)" \
   "G:\\d3d11_smoke.exe" \
   "[PASS] d3d11_smoke presented 30 frames" \
   "$LOGS_DIR/d3d11_smoke.log" \
   WINEDLLOVERRIDES="mscoree,mshtml=;d3d11,d3d10core,dxgi=n,b" \
   DXMT_LOG_LEVEL="info"
 D3D11_MS="$LAST_PROBE_MS"
+
+GST_FRAMEWORK="$ENGINE_DIR/wine/lib/GStreamer.framework/Versions/1.0"
+run_probe "7/7 mfplat_gc_smoke.exe (MFPlat GStreamer + XInput + Boehm GC)" \
+  "G:\\mfplat_gc_smoke.exe" \
+  "NOTOVER_MFPLAT_GC_SMOKE_PASS" \
+  "$LOGS_DIR/mfplat_gc_smoke.log" \
+  WINEDLLOVERRIDES="mscoree,mshtml=" \
+  GST_PLUGIN_SYSTEM_PATH="$GST_FRAMEWORK/lib/gstreamer-1.0" \
+  GST_PLUGIN_SCANNER="$GST_FRAMEWORK/libexec/gstreamer-1.0/gst-plugin-scanner" \
+  GST_REGISTRY_1_0="$APP_SUPPORT_DIR/Caches/GStreamer/$ENGINE_ID-registry.bin"
+MFPLAT_GC_MS="$LAST_PROBE_MS"
 
 D3D12_MS="skipped"
 if [[ "$WITH_D3D12" -eq 1 ]]; then
@@ -262,6 +273,7 @@ printf "  %-42s %8s ms\n" "3. d3d9_smoke.exe (DXVK + KosmicKrisp):" "$D3D9_MS"
 printf "  %-42s %8s ms\n" "4. d3d9_smoke32.exe (WoW64 i386 DXVK):" "$D3D9_32_MS"
 printf "  %-42s %8s ms\n" "5. opengl_smoke.exe (x86_64 OpenGL WGL):" "$OPENGL_MS"
 printf "  %-42s %8s ms\n" "6. d3d11_smoke.exe (DXMT 1-Hop Metal 4):" "$D3D11_MS"
+printf "  %-42s %8s ms\n" "7. mfplat_gc_smoke.exe (MFPlat/XInput/GC):" "$MFPLAT_GC_MS"
 printf "  %-42s %8s ms\n" "5. d3d12_smoke.exe (vkd3d + KosmicKrisp):" "$D3D12_MS"
 printf "  %-42s %8s ms\n" "wineserver -k/-w Clean Teardown:" "$REAP_MS"
 echo "========================================================================"

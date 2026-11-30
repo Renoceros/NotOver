@@ -45,6 +45,8 @@ struct GameInspectorView: View {
                 Text(game.executablePath)
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
                     .textSelection(.enabled)
 
                 if let sample = store.liveTelemetry[game.gameId] {
@@ -61,16 +63,17 @@ struct GameInspectorView: View {
                     .foregroundStyle(.green)
                 }
             }
+            .layoutPriority(1)
 
-            Spacer()
+            Spacer(minLength: 12)
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 if isRunning {
                     Button(role: .destructive) {
                         store.stopGame(game)
                     } label: {
                         Label("Stop & Reap", systemImage: "stop.fill")
-                            .padding(.horizontal, 8)
+                            .padding(.horizontal, 6)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.red)
@@ -79,7 +82,7 @@ struct GameInspectorView: View {
                         store.launchGame(game)
                     } label: {
                         Label("Launch", systemImage: "play.fill")
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, 10)
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(store.engines.isEmpty)
@@ -106,13 +109,14 @@ struct GameInspectorView: View {
                 .help("Delete profile and APFS bottle")
                 .disabled(isRunning)
             }
+            .fixedSize()
         }
     }
 
     private var graphicsRoutingSection: some View {
         GroupBox("Graphics Translation & Metal 4 Routing") {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 20) {
+                HStack(spacing: 16) {
                     Picker(
                         "Backend",
                         selection: Binding(
@@ -134,7 +138,7 @@ struct GameInspectorView: View {
                             Text(backend.displayLabel).tag(backend)
                         }
                     }
-                    .frame(maxWidth: 380)
+                    .frame(minWidth: 200, maxWidth: 320)
 
                     Picker(
                         "Vulkan ICD",
@@ -152,7 +156,7 @@ struct GameInspectorView: View {
                             Text(icd.rawValue).tag(icd)
                         }
                     }
-                    .frame(maxWidth: 220)
+                    .frame(minWidth: 150, maxWidth: 200)
 
                     Toggle(
                         "Metal HUD",
@@ -165,6 +169,7 @@ struct GameInspectorView: View {
                             }
                         )
                     )
+                    .fixedSize()
                 }
 
                 if game.graphicsRoute.backend == .dxmtD3d11 {

@@ -160,10 +160,17 @@ struct InstallSteamDepotSheet: View {
             }
 
             HStack {
-                Button("Preset: Papers, Please (239030)") {
+                Button("Papers, Please (239030)") {
                     appIdText = "239030"
                     title = "Papers, Please"
                     ladderRung = 1
+                }
+                .buttonStyle(.bordered)
+
+                Button("Overcooked! 2 (728880)") {
+                    appIdText = "728880"
+                    title = "Overcooked! 2"
+                    ladderRung = 3
                 }
                 .buttonStyle(.bordered)
 

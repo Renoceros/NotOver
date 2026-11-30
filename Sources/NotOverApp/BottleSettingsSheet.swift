@@ -23,68 +23,73 @@ struct BottleSettingsSheet: View {
                 .font(.title3.bold())
 
             if let currentBottle = bottle {
-                Form {
-                    Picker("Windows Version", selection: $windowsVersion) {
-                        ForEach(WindowsVersion.allCases, id: \.self) { ver in
-                            Text(ver.rawValue.uppercased()).tag(ver)
-                        }
-                    }
-
-                    Picker("Sync Primitive", selection: $syncPrimitive) {
-                        ForEach(SyncPrimitive.allCases, id: \.self) { sync in
-                            Text(sync.rawValue).tag(sync)
-                        }
-                    }
-
-                    Toggle("Retina / HiDPI Mode (winemac.drv)", isOn: $retinaMode)
-
-                    HStack {
-                        Text("LogPixels DPI: \(Int(dpi))")
-                            .frame(width: 150, alignment: .leading)
-                        Slider(value: $dpi, in: 96...384, step: 24)
-                    }
-
-                    Toggle("Global ShaderVault Cache", isOn: $shaderVaultEnabled)
-
-                    Toggle("Virtual Desktop", isOn: $virtualDesktopEnabled)
-                    if virtualDesktopEnabled {
-                        HStack {
-                            TextField("Width", text: $vdWidthText)
-                            Text("x")
-                            TextField("Height", text: $vdHeightText)
-                        }
-                    }
-                }
-
-                GroupBox("Dependency Verbs (SHA-256 Cached)") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(DependencyVerbInstaller.builtinCatalog) { spec in
-                            let installed = currentBottle.installedVerbs.contains(spec.id)
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(spec.id)
-                                        .font(.caption.monospaced().bold())
-                                    Text(spec.displayName)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Form {
+                            Picker("Windows Version", selection: $windowsVersion) {
+                                ForEach(WindowsVersion.allCases, id: \.self) { ver in
+                                    Text(ver.rawValue.uppercased()).tag(ver)
                                 }
-                                Spacer()
-                                if installed {
-                                    Text("[INSTALLED]")
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.green)
-                                } else {
-                                    Button("Install") {
-                                        store.installVerb(spec.id, into: currentBottle.bottleId)
-                                    }
-                                    .controlSize(.small)
-                                    .disabled(store.isBusy)
+                            }
+
+                            Picker("Sync Primitive", selection: $syncPrimitive) {
+                                ForEach(SyncPrimitive.allCases, id: \.self) { sync in
+                                    Text(sync.rawValue).tag(sync)
+                                }
+                            }
+
+                            Toggle("Retina / HiDPI Mode (winemac.drv)", isOn: $retinaMode)
+
+                            HStack {
+                                Text("LogPixels DPI: \(Int(dpi))")
+                                    .frame(width: 150, alignment: .leading)
+                                Slider(value: $dpi, in: 96...384, step: 24)
+                            }
+
+                            Toggle("Global ShaderVault Cache", isOn: $shaderVaultEnabled)
+
+                            Toggle("Virtual Desktop", isOn: $virtualDesktopEnabled)
+                            if virtualDesktopEnabled {
+                                HStack {
+                                    TextField("Width", text: $vdWidthText)
+                                    Text("x")
+                                    TextField("Height", text: $vdHeightText)
                                 }
                             }
                         }
+
+                        GroupBox("Dependency Verbs (SHA-256 Cached)") {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(DependencyVerbInstaller.builtinCatalog) { spec in
+                                    let installed = currentBottle.installedVerbs.contains(spec.id)
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(spec.id)
+                                                .font(.caption.monospaced().bold())
+                                            Text(spec.displayName)
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        if installed {
+                                            Text("[INSTALLED]")
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(.green)
+                                        } else {
+                                            Button("Install") {
+                                                store.installVerb(spec.id, into: currentBottle.bottleId)
+                                            }
+                                            .controlSize(.small)
+                                            .disabled(store.isBusy)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(6)
+                        }
                     }
-                    .padding(6)
                 }
+                .frame(maxHeight: 420)
 
                 HStack {
                     Button("Purge Global ShaderVault") {

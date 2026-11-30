@@ -72,6 +72,25 @@ public struct EnvironmentSynthesizer: Sendable {
         }
         env["DYLD_FALLBACK_LIBRARY_PATH"] = dyldPaths.joined(separator: ":")
 
+        let gstFrameworkRootURL = wineLibURL
+            .appendingPathComponent("GStreamer.framework/Versions/1.0", isDirectory: true)
+            .standardizedFileURL
+        let gstPluginsURL = gstFrameworkRootURL
+            .appendingPathComponent("lib/gstreamer-1.0", isDirectory: true)
+        if FileManager.default.fileExists(atPath: gstPluginsURL.path) {
+            env["GST_PLUGIN_SYSTEM_PATH"] = gstPluginsURL.path
+            let gstScannerURL = gstFrameworkRootURL
+                .appendingPathComponent("libexec/gstreamer-1.0/gst-plugin-scanner", isDirectory: false)
+            if FileManager.default.isExecutableFile(atPath: gstScannerURL.path) {
+                env["GST_PLUGIN_SCANNER"] = gstScannerURL.path
+            }
+            let gstCacheDirURL = paths.rootURL.appendingPathComponent("Caches/GStreamer", isDirectory: true)
+            try? FileManager.default.createDirectory(at: gstCacheDirURL, withIntermediateDirectories: true)
+            env["GST_REGISTRY_1_0"] = gstCacheDirURL
+                .appendingPathComponent("\(engine.engineId)-registry.bin", isDirectory: false)
+                .path
+        }
+
         switch game.graphicsRoute.vulkanIcd {
         case .kosmickrisp:
             env["VK_ICD_FILENAMES"] = resolvedEngine.vulkanIcdJsonURL.path
