@@ -31,6 +31,7 @@ struct AddLocalExecutableSheet: View {
                     Button("Browse...") {
                         chooseExecutable()
                     }
+                    .help("Open Finder to pick a Windows .exe file")
                 }
 
                 TextField("Display Title", text: $title)
@@ -38,6 +39,7 @@ struct AddLocalExecutableSheet: View {
                 TextField("Optional Steam AppID (e.g. 239030 for Papers, Please)", text: $steamAppIdText)
 
                 Stepper("Validation Ladder Rung: \(ladderRung)", value: $ladderRung, in: 0...5)
+                    .help("Assign a validation ladder rung (0 = Synthetic, 1 = MMMVP, 2 = 2D/WoW64, 3 = 3D DX11, 4 = AAA DX12, 5 = Steam Play)")
 
                 if !store.engines.isEmpty {
                     Picker("Engine Bundle", selection: $selectedEngineId) {
@@ -46,6 +48,7 @@ struct AddLocalExecutableSheet: View {
                             Text(item.manifest.engineId).tag(item.id)
                         }
                     }
+                    .help("Choose which installed FOSS Engine Bundle will power this game's bottle")
                 }
             }
 
@@ -73,6 +76,7 @@ struct AddLocalExecutableSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
+                    .help("Close without adding a game")
                 Button("Provision Bottle & Add") {
                     let url = URL(fileURLWithPath: executablePath)
                     let resolvedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -93,6 +97,7 @@ struct AddLocalExecutableSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(previewMeta == nil || store.engines.isEmpty)
+                .help("Clone a fresh isolated APFS bottle via clonefile(2) and register this executable in NotOver")
             }
         }
         .padding(20)
@@ -166,6 +171,7 @@ struct InstallSteamDepotSheet: View {
                     ladderRung = 1
                 }
                 .buttonStyle(.bordered)
+                .help("Fill in Steam AppID 239030 (Papers, Please — Rung 1 MMMVP)")
 
                 Button("Overcooked! 2 (728880)") {
                     appIdText = "728880"
@@ -173,10 +179,12 @@ struct InstallSteamDepotSheet: View {
                     ladderRung = 3
                 }
                 .buttonStyle(.bordered)
+                .help("Fill in Steam AppID 728880 (Overcooked! 2 — Rung 3 3D Unity)")
 
                 Spacer()
 
                 Button("Cancel") { dismiss() }
+                    .help("Close without downloading")
 
                 Button("Start QR Download") {
                     if let appId = Int(appIdText.trimmingCharacters(in: .whitespacesAndNewlines)) {
@@ -190,6 +198,7 @@ struct InstallSteamDepotSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(Int(appIdText.trimmingCharacters(in: .whitespacesAndNewlines)) == nil)
+                .help("Start DepotDownloader and display a Steam Mobile App QR code in the Live Console Drawer")
             }
         }
         .padding(20)

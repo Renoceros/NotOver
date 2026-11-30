@@ -28,6 +28,7 @@ struct LiveConsoleDrawer: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .help("Expand or collapse the live Wine runtime log and Steam QR console")
 
                 Spacer()
 
@@ -36,6 +37,7 @@ struct LiveConsoleDrawer: View {
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.small)
                         .frame(width: 180)
+                        .help("Filter console output by keyword or log source (supervisor, stdout, stderr)")
 
                     Button("Copy") {
                         let text = filteredEntries
@@ -45,11 +47,13 @@ struct LiveConsoleDrawer: View {
                         NSPasteboard.general.setString(text, forType: .string)
                     }
                     .controlSize(.small)
+                    .help("Copy all currently visible console lines to the clipboard")
 
                     Button("Clear") {
                         store.consoleEntries.removeAll()
                     }
                     .controlSize(.small)
+                    .help("Clear the live console buffer")
                 }
             }
             .padding(.horizontal, 12)

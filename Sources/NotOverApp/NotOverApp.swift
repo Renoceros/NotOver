@@ -72,30 +72,35 @@ struct RootWorkspaceView: View {
                 } label: {
                     Label("Add Windows .exe", systemImage: "plus.app")
                 }
+                .help("Select a local Windows .exe, inspect its PE headers, and create an isolated APFS bottle")
 
                 Button {
                     showSteamDepotSheet = true
                 } label: {
                     Label("Install Steam Depot", systemImage: "arrow.down.circle")
                 }
+                .help("Download a Windows Steam game depot directly via DepotDownloader QR login without touching macOS Steam")
 
                 Button {
                     showEngineCatalogSheet = true
                 } label: {
                     Label("Engines", systemImage: "shippingbox")
                 }
+                .help("Manage installed FOSS Engine Bundles, fetch checksummed engine catalogs, or register NotOver in Steam Play")
 
                 Button {
                     store.isConsoleExpanded.toggle()
                 } label: {
                     Label("Console", systemImage: "terminal")
                 }
+                .help("Show or hide the live Wine runtime log and Steam QR console drawer")
 
                 Button {
                     Task { await store.reloadAll() }
                 } label: {
                     Label("Reload", systemImage: "arrow.clockwise")
                 }
+                .help("Reload game profiles, APFS bottles, and FOSS Engine Bundles from disk (Cmd+R)")
             }
         }
         .sheet(isPresented: $showAddLocalSheet) {
@@ -208,6 +213,7 @@ struct StatusBannerStrip: View {
                 }
                 .buttonStyle(.plain)
                 .font(.caption)
+                .help("Dismiss this error banner")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -257,11 +263,13 @@ struct EmptyLibraryStateView: View {
                     onAddLocal()
                 }
                 .buttonStyle(.borderedProminent)
+                .help("Browse for an existing Windows .exe on your Mac and provision an isolated bottle")
 
                 Button("Fetch Rung 1 MMMVP: Papers, Please (Steam QR)") {
                     onInstallPicoPark()
                 }
                 .buttonStyle(.bordered)
+                .help("Download the Windows Steam depot of Papers, Please (AppID 239030) using a Steam Mobile App QR scan")
             }
         }
         .padding(32)

@@ -33,6 +33,7 @@ struct BottleSettingsSheet: View {
                                         Text(item.manifest.engineId).tag(item.id)
                                     }
                                 }
+                                .help("Select which FOSS Engine Bundle runs this bottle (allows A/B testing or upgrading engines per game)")
                             }
 
                             Picker("Windows Version", selection: $windowsVersion) {
@@ -40,29 +41,37 @@ struct BottleSettingsSheet: View {
                                     Text(ver.rawValue.uppercased()).tag(ver)
                                 }
                             }
+                            .help("Windows OS version reported by Wine inside this bottle")
 
                             Picker("Sync Primitive", selection: $syncPrimitive) {
                                 ForEach(SyncPrimitive.allCases, id: \.self) { sync in
                                     Text(sync.rawValue).tag(sync)
                                 }
                             }
+                            .help("Thread synchronization primitive (msync uses Mach semaphores for lowest overhead on macOS)")
 
                             Toggle("Retina / HiDPI Mode (winemac.drv)", isOn: $retinaMode)
+                                .help("Render at native Apple Retina pixel density instead of scaled 1x resolution")
 
                             HStack {
                                 Text("LogPixels DPI: \(Int(dpi))")
                                     .frame(width: 150, alignment: .leading)
                                 Slider(value: $dpi, in: 96...384, step: 24)
+                                    .help("Windows UI scaling DPI written to registry LogPixels (96 = 100%, 192 = 200%)")
                             }
 
                             Toggle("Global ShaderVault Cache", isOn: $shaderVaultEnabled)
+                                .help("Persist compiled Metal, DXMT, DXVK, and KosmicKrisp shaders across bottle resets")
 
                             Toggle("Virtual Desktop", isOn: $virtualDesktopEnabled)
+                                .help("Contain the game inside a fixed-size Wine virtual desktop window")
                             if virtualDesktopEnabled {
                                 HStack {
                                     TextField("Width", text: $vdWidthText)
+                                        .help("Virtual desktop width in pixels")
                                     Text("x")
                                     TextField("Height", text: $vdHeightText)
+                                        .help("Virtual desktop height in pixels")
                                 }
                             }
                         }
@@ -90,6 +99,7 @@ struct BottleSettingsSheet: View {
                                             }
                                             .controlSize(.small)
                                             .disabled(store.isBusy)
+                                            .help("Download (cached locally) and install \(spec.displayName) into this bottle")
                                         }
                                     }
                                 }
@@ -105,10 +115,12 @@ struct BottleSettingsSheet: View {
                         store.purgeShaderVault()
                     }
                     .controlSize(.small)
+                    .help("Delete all cached Metal, DXMT, DXVK, and KosmicKrisp shaders to reclaim disk space or fix shader corruption")
 
                     Spacer()
 
                     Button("Cancel") { dismiss() }
+                        .help("Close without saving bottle changes")
 
                     Button("Save & Apply Registry") {
                         var updated = currentBottle
@@ -131,6 +143,7 @@ struct BottleSettingsSheet: View {
                         dismiss()
                     }
                     .buttonStyle(.borderedProminent)
+                    .help("Save bottle settings and apply Retina, DPI, and virtual desktop keys to the Wine registry")
                 }
             } else {
                 Text("Bottle configuration not found for ID \(game.bottleId.uuidString).")
@@ -138,6 +151,7 @@ struct BottleSettingsSheet: View {
                 HStack {
                     Spacer()
                     Button("Close") { dismiss() }
+                        .help("Close this settings sheet")
                 }
             }
         }

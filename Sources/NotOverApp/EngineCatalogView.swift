@@ -57,10 +57,12 @@ struct EngineCatalogView: View {
                     HStack {
                         TextField("Catalog JSON URL (https:// or file://)", text: $catalogURLText)
                             .font(.caption.monospaced())
+                            .help("HTTPS or local file:// URL pointing to a NotOver engine-catalog.json index")
                         Button("Fetch Catalog") {
                             store.fetchEngineCatalog(from: catalogURLText)
                         }
                         .disabled(store.isBusy)
+                        .help("Load available checksummed FOSS Engine Bundles from the specified catalog URL")
                     }
 
                     if store.catalogEntries.isEmpty {
@@ -91,6 +93,7 @@ struct EngineCatalogView: View {
                                             }
                                             .controlSize(.small)
                                             .disabled(store.isBusy)
+                                            .help("Download, verify SHA-256 checksum, and install \(entry.displayName)")
                                         }
                                     }
                                 }
@@ -106,6 +109,7 @@ struct EngineCatalogView: View {
                 Spacer()
                 Button("Close") { dismiss() }
                     .keyboardShortcut(.defaultAction)
+                    .help("Close the Engine Catalog sheet")
             }
         }
         .padding(20)

@@ -79,6 +79,7 @@ struct GameInspectorView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.red)
+                    .help("Terminate the game process group and cleanly shut down wineserver with zero orphan processes")
                 } else {
                     Button {
                         store.launchGame(game)
@@ -88,6 +89,7 @@ struct GameInspectorView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(store.engines.isEmpty)
+                    .help("Launch this Windows game in its isolated APFS bottle using the configured graphics backend")
                 }
 
                 Button {
@@ -96,19 +98,22 @@ struct GameInspectorView: View {
                     Label("Bottle", systemImage: "slider.horizontal.3")
                 }
                 .disabled(isRunning)
+                .help("Configure this game's APFS bottle: Engine Bundle, Windows version, sync mode, Retina DPI, virtual desktop, and dependency verbs")
 
                 Button {
                     store.exportAppShortcut(for: game)
                 } label: {
                     Label("Export .app", systemImage: "arrow.up.forward.app")
                 }
+                .help("Create a lightweight ~8 KB Spotlight/Dock launcher shortcut in ~/Applications/NotOver Games/ (does not copy game files)")
 
                 Button(role: .destructive) {
                     Task { await store.deleteGame(game, alsoDeleteBottle: true) }
                 } label: {
                     Image(systemName: "trash")
                 }
-                .help("Delete profile and APFS bottle")
+                .accessibilityLabel("Delete Game Profile and Bottle")
+                .help("Delete this game profile and its isolated APFS bottle (original game files on disk are kept)")
                 .disabled(isRunning)
             }
             .fixedSize()
@@ -141,6 +146,7 @@ struct GameInspectorView: View {
                         }
                     }
                     .frame(minWidth: 200, maxWidth: 320)
+                    .help("Choose the Direct3D/OpenGL/Vulkan translation backend (auto-selected from PE imports unless manually overridden)")
 
                     Picker(
                         "Vulkan ICD",
@@ -159,6 +165,7 @@ struct GameInspectorView: View {
                         }
                     }
                     .frame(minWidth: 150, maxWidth: 200)
+                    .help("Select the Vulkan-on-Metal ICD driver (used by DXVK, vkd3d-proton, and Vulkan backends; none for 1-hop DXMT)")
 
                     Toggle(
                         "Metal HUD",
@@ -172,6 +179,7 @@ struct GameInspectorView: View {
                         )
                     )
                     .fixedSize()
+                    .help("Overlay Apple's native Metal Performance HUD (FPS, frame time, GPU memory) on the game window")
                 }
 
                 if game.graphicsRoute.backend == .dxmtD3d11 {
@@ -192,6 +200,7 @@ struct GameInspectorView: View {
                             step: 0.25
                         )
                         .frame(maxWidth: 220)
+                        .help("Enable DXMT MetalFX spatial upscaling (1.0x disables scaling; higher values upscale lower-resolution frames)")
                     }
                 }
 
