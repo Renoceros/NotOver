@@ -55,6 +55,14 @@ public struct DependencyVerbInstaller: Sendable {
             archiveFileName: "vcredist_x64_2013.exe",
             downloadURL: URL(string: "https://aka.ms/highdpimfc2013x64enu")!,
             installerArguments: ["/install", "/quiet", "/norestart"]
+        ),
+        DependencyVerbSpec(
+            id: "steam_client",
+            displayName: "Valve Steam Client Bootstrapper (Required for .bind SteamStub DRM titles)",
+            category: "storefront",
+            archiveFileName: "SteamSetup.exe",
+            downloadURL: URL(string: "https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe")!,
+            installerArguments: ["/S"]
         )
     ]
 

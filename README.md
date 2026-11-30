@@ -96,6 +96,8 @@ Development follows a strict 6-cycle empirical escalation ladder:
 6. **Hosted Engine Binaries & Gatekeeper Signing:**
    - `EngineCatalogDownloader` (`TASK-402`) is implemented and unit-tested, but **no prebuilt `.tar.zst` Engine Bundles are hosted on GitHub Releases yet** — building/assembling `wine-11.21-osx64-r1` locally via `engine-recipes/assemble-engine-bundle.sh` is still required.
    - `scripts/bundle-app.sh` uses ad-hoc Hardened Runtime signing (`codesign --sign -`), so `.dmg` builds distributed to other Macs will trigger macOS Gatekeeper warnings without Developer ID signing and notarization.
+7. **macOS 28 Rosetta 2 Removal (`osx64` vs Pure `arm64ec` Engine Bundle):**
+   - `NotOver.app`, `notover`, `KosmicKrisp` (`arm64` slice), and `FEX-darwin` (`xtajit64.dll` / `xtajit.dll`) are already `arm64` native, **but** the current `wine-11.21-osx64-r1` bundle still uses `x86_64` Mach-O `wine`, `wineserver`, `ntdll.so`, and `winemetal.so` binaries running under Rosetta 2. Once macOS 28 removes general-purpose Rosetta 2, surviving that transition requires compiling Wine 11+ (`--enable-archs=arm64ec,i386` for `aarch64-apple-darwin`) and DXMT (`winemetal.so`) as pure `arm64` Mach-O binaries.
 
 ---
 

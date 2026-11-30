@@ -93,6 +93,7 @@ public struct PEBinaryInspector: Sendable {
         let subsystem: PESubsystem
         let sectionAlignmentBytes: Int
         var importedDLLs: Set<String>
+        let hasBindSection: Bool
     }
 
     private struct CompanionScanResult: Sendable {
@@ -297,8 +298,18 @@ public struct PEBinaryInspector: Sendable {
 
         var sections: [SectionHeader] = []
         sections.reserveCapacity(numberOfSections)
+        var hasBindSection = false
         for index in 0..<numberOfSections {
             let secOffset = sectionTableOffset + (index * Self.sectionHeaderSize)
+            var nameBytes: [UInt8] = []
+            for byteIndex in 0..<8 {
+                let b = try reader.readUInt8(at: secOffset + byteIndex)
+                if b == 0 { break }
+                nameBytes.append(b)
+            }
+            if let secName = String(bytes: nameBytes, encoding: .ascii)?.lowercased(), secName == ".bind" {
+                hasBindSection = true
+            }
             let virtualSize = try reader.readUInt32LE(at: secOffset + 8)
             let virtualAddress = try reader.readUInt32LE(at: secOffset + 12)
             let sizeOfRawData = try reader.readUInt32LE(at: secOffset + 16)
@@ -415,7 +426,8 @@ public struct PEBinaryInspector: Sendable {
             is64Bit: is64Bit,
             subsystem: subsystem,
             sectionAlignmentBytes: Int(sectionAlignment),
-            importedDLLs: importedDLLs
+            importedDLLs: importedDLLs,
+            hasBindSection: hasBindSection
         )
     }
 
@@ -556,18 +568,22 @@ public struct PEBinaryInspector: Sendable {
 
         let hasUnityPlayer = combinedTokenFiles.contains("unityplayer.dll")
         let hasGameAssembly = combinedTokenFiles.contains("gameassembly.dll")
-        let hasMonoBleedingEdge = normalizedPaths.contains { path in
+        let hasUnityMono = normalizedPaths.contains { path in
             path == "monobleedingedge"
                 || path.hasPrefix("monobleedingedge/")
                 || path.contains("/monobleedingedge/")
                 || path.hasSuffix("/monobleedingedge")
-        }
+                || path == "mono"
+                || path.hasPrefix("mono/")
+                || path.contains("/mono/")
+                || path.hasSuffix("/mono")
+        } || combinedTokenFiles.contains("mono.dll") || combinedTokenFiles.contains("mono-2.0-bdwgc.dll")
 
         if hasUnityPlayer && hasGameAssembly {
             tagSet.insert(.unityIl2cpp)
             matchedEngineTag = true
         }
-        if hasUnityPlayer && hasMonoBleedingEdge {
+        if hasUnityPlayer && hasUnityMono {
             tagSet.insert(.unityMono)
             matchedEngineTag = true
         }
@@ -600,7 +616,9 @@ public struct PEBinaryInspector: Sendable {
 
         if importedDLLs.contains("xinput1_3.dll")
             || importedDLLs.contains("xinput1_4.dll")
-            || importedDLLs.contains("xinput9_1_0.dll") {
+            || importedDLLs.contains("xinput9_1_0.dll")
+            || combinedTokenFiles.contains("xinputinterface32.dll")
+            || combinedTokenFiles.contains("xinputinterface64.dll") {
             tagSet.insert(.xinput)
         }
 
@@ -610,6 +628,10 @@ public struct PEBinaryInspector: Sendable {
 
         if importedDLLs.contains("mfplat.dll") || importedDLLs.contains("mfreadwrite.dll") {
             tagSet.insert(.mfplatVideo)
+        }
+
+        if parsed.hasBindSection {
+            tagSet.insert(.steamstubDrm)
         }
 
         let anticheatMarkers = ["easyanticheat", "beservice", "vgk.sys", "eaanticheat"]
@@ -633,6 +655,7 @@ public struct PEBinaryInspector: Sendable {
             .xinput,
             .dinput8,
             .mfplatVideo,
+            .steamstubDrm,
             .kernelAnticheatUnsupported
         ]
         let detectedRuntimeTags = orderedTagCandidates.filter { tagSet.contains($0) }

@@ -307,6 +307,37 @@ struct PEBinaryInspectorTests {
         #expect(meta.importedGraphicsApis.contains(.d3d11))
         #expect(meta.importedGraphicsApis.contains(.dxgi))
     }
+
+    @Test("Detects legacy Mono/EmbedRuntime, XInputInterface32, and .bind SteamStub DRM section")
+    func legacyMonoAndSteamStubDrmDetection() throws {
+        let inspector = PEBinaryInspector()
+        var stubWithBind = SyntheticPEBuilder.build(
+            machine: 0x014C,
+            optionalMagic: 0x010B,
+            subsystem: 2,
+            sectionAlignment: 4096,
+            standardImports: ["UnityPlayer.dll"]
+        )
+        // Patch section name from ".idata" to ".bind\0" inside the synthetic PE header
+        let idataBytes = Array(".idata".utf8)
+        if let range = stubWithBind.range(of: Data(idataBytes)) {
+            stubWithBind.replaceSubrange(range, with: Data([0x2E, 0x62, 0x69, 0x6E, 0x64, 0x00]))
+        }
+
+        let meta = try inspector.inspect(
+            data: stubWithBind,
+            companionFileNames: [
+                "UnityPlayer.dll",
+                "Overcooked2_Data/Mono/EmbedRuntime/mono.dll",
+                "Overcooked2_Data/Plugins/XInputInterface32.dll"
+            ]
+        )
+        #expect(meta.detectedRuntimeTags.contains(.unityMono))
+        #expect(meta.detectedRuntimeTags.contains(.xinput))
+        #expect(meta.detectedRuntimeTags.contains(.steamstubDrm))
+        #expect(meta.importedGraphicsApis.contains(.d3d11))
+        #expect(meta.importedGraphicsApis.contains(.dxgi))
+    }
 }
 
 // MARK: - Deterministic Synthetic PE32 / PE32+ Binary Builder

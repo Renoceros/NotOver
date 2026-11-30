@@ -165,6 +165,23 @@ public struct EnvironmentSynthesizer: Sendable {
             driveMappings: bottle.driveMappings
         )
 
+        var resolvedTargetExecutableURL = targetExecutableURL
+        var resolvedWindowsExecutablePath = windowsDosPath
+        var resolvedWorkingDirectoryURL = workingDirectoryURL
+        var resolvedArguments = game.launchArguments ?? []
+
+        let steamExeURL = standardizedPrefixURL
+            .appendingPathComponent("drive_c/Program Files (x86)/Steam/steam.exe", isDirectory: false)
+        if game.peMetadata.detectedRuntimeTags.contains(.steamstubDrm),
+           bottle.installedVerbs.contains("steam_client"),
+           let appId = game.steamIntegration.steamAppId,
+           FileManager.default.fileExists(atPath: steamExeURL.path) {
+            resolvedTargetExecutableURL = steamExeURL
+            resolvedWindowsExecutablePath = "C:\\Program Files (x86)\\Steam\\steam.exe"
+            resolvedWorkingDirectoryURL = steamExeURL.deletingLastPathComponent()
+            resolvedArguments = ["-nochatui", "-nofriendsui", "-applaunch", String(appId)] + resolvedArguments
+        }
+
         return LaunchPlan(
             gameId: game.gameId,
             title: game.title,
@@ -174,10 +191,10 @@ public struct EnvironmentSynthesizer: Sendable {
             prefixURL: standardizedPrefixURL,
             wineExecutableURL: resolvedEngine.wineBinaryURL,
             wineserverExecutableURL: resolvedEngine.wineserverBinaryURL,
-            targetExecutableURL: targetExecutableURL,
-            windowsExecutablePath: windowsDosPath,
-            workingDirectoryURL: workingDirectoryURL,
-            arguments: game.launchArguments ?? [],
+            targetExecutableURL: resolvedTargetExecutableURL,
+            windowsExecutablePath: resolvedWindowsExecutablePath,
+            workingDirectoryURL: resolvedWorkingDirectoryURL,
+            arguments: resolvedArguments,
             environment: env,
             dllStagingRules: dllStagingRules,
             steamAppIdToWrite: steamAppIdToWrite,

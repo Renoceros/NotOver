@@ -231,6 +231,14 @@ struct GameInspectorView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(8)
+
+            if game.peMetadata.detectedRuntimeTags.contains(.steamstubDrm) {
+                Text("[STEAMSTUB DRM] Executable contains a Valve .bind section (exits 53 without active Steam). Install 'steam_client' in Bottle Settings to launch via Steam.")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
+            }
         }
     }
 

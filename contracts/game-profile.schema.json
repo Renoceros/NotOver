@@ -93,6 +93,7 @@
               "xinput",
               "dinput8",
               "mfplat_video",
+              "steamstub_drm",
               "kernel_anticheat_unsupported"
             ]
           },

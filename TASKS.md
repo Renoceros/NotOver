@@ -68,7 +68,7 @@ All engineering work in **NotOver** is decomposed into atomic, dependency-linked
 | `TASK-301` | Stage 2 | `core` | `[DONE]` | Implement `ShaderVaultManager` binding content-addressed `DXMT`, `KosmicKrisp`, `DXVK`, and `vkd3d-proton` cache directories + `totalSizeBytes()` / `purgeAll()` + `notover vault status/purge`. | `TASK-206` |
 | `TASK-302` | Stage 3 | `core` | `[DONE]` | Wire full **1-Hop `DXMT` (`dxmt_d3d11`)** routing + `MetalFX` spatial scale controls (`DXMT_METALFX_SPATIAL_SCALE`) and multi-DLL companion scanner (`UnityPlayer.dll` / `GameAssembly.dll`) in `NotOverPE` & `GraphicsRouter`. | `TASK-301` |
 | `TASK-303` | Stage 3 | `recipe` | `[DONE]` | Enable GStreamer `mfplat` media foundation codecs in Engine Bundle `r3` and stress-test `FEX-darwin` APC/signal masks under multithreaded Unity Boehm GC & `IL2CPP`. | `TASK-302` |
-| `TASK-304` | Stage 4 | `runtime` | `[PENDING]` | **[GATE: Rung 3]** Validate **`Overcooked! 2`** (4-gamepad co-op), **`Bloons TD 6`**, **`Oxygen Not Included`**, and **`House Flipper`** (`60–120 FPS` via 1-hop DXMT, `0` GC hangs). | `TASK-303` |
+| `TASK-304` | Stage 4 | `runtime` | `[IN_PROGRESS]` | **[GATE: Rung 3]** **`Overcooked! 2`** (`AppID 728880`, `8.51 GB` staged, `unity_mono` + `steamstub_drm` -> `dxmt_d3d11` + `steam_client` routing); **`Bloons TD 6`**, **`Oxygen Not Included`**, and **`House Flipper`** pending. | `TASK-303` |
 | `TASK-305` | Stage 5 | `ui` | `[DONE]` | Expose `DXMT` / `MetalFX` Spatial Scale slider and Shader Vault purge controls in `NotOverApp`. | `TASK-304` |
 
 ---
