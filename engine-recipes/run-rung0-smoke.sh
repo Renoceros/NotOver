@@ -21,6 +21,11 @@ BOTTLES_DIR="$APP_SUPPORT_DIR/Bottles"
 SHADER_VAULT_DIR="$APP_SUPPORT_DIR/ShaderVault/rung0-smoke"
 LOGS_DIR="$APP_SUPPORT_DIR/Logs/rung0-smoke"
 
+WITH_D3D12=0
+if [[ "${1:-}" == "--with-d3d12" ]]; then
+  WITH_D3D12=1
+fi
+
 if [[ ! -f "$ENGINE_DIR/manifest.json" ]]; then
   echo "[FAIL] Engine manifest not found at $ENGINE_DIR/manifest.json" >&2
   echo "       Run ./engine-recipes/assemble-engine-bundle.sh first." >&2
@@ -99,7 +104,12 @@ if [[ -d "$TEST_BOTTLE/drive_c/windows/syswow64" ]]; then
   cp -cf "$DXVK_DIR/x32/d3d9.dll" "$TEST_BOTTLE/drive_c/windows/syswow64/d3d9.dll"
   cp -cf "$DXVK_DIR/x32/d3d8.dll" "$TEST_BOTTLE/drive_c/windows/syswow64/d3d8.dll"
 fi
-echo "  [PASS] Staged DXVK 3.2 d3d9.dll/d3d8.dll into bottle system32 & syswow64 via cp -c."
+for dll in d3d12.dll d3d12core.dll; do
+  if [[ -f "$ENGINE_DIR/graphics/vkd3d-proton/x64/$dll" ]]; then
+    cp -c "$ENGINE_DIR/graphics/vkd3d-proton/x64/$dll" "$TEST_BOTTLE/drive_c/windows/system32/$dll"
+  fi
+done
+echo "  [PASS] Staged DXVK 3.2 + vkd3d-proton 3.1 DLLs into bottle system32 & syswow64 via cp -c."
 
 run_probe() {
   local label="$1"
@@ -171,13 +181,27 @@ run_probe "3/4 d3d9_smoke.exe (DXVK 3.2 + KosmicKrisp Vulkan 1.4 -> Metal 4)" \
   MESA_SHADER_CACHE_DIR="$SHADER_VAULT_DIR/kosmickrisp"
 D3D9_MS="$LAST_PROBE_MS"
 
-run_probe "4/4 d3d11_smoke.exe (DXMT 0.80 1-Hop -> Metal 4)" \
+run_probe "4/5 d3d11_smoke.exe (DXMT 0.80 1-Hop -> Metal 4)" \
   "G:\\d3d11_smoke.exe" \
   "[PASS] d3d11_smoke presented 30 frames" \
   "$LOGS_DIR/d3d11_smoke.log" \
   WINEDLLOVERRIDES="mscoree,mshtml=;d3d11,d3d10core,dxgi=n,b" \
   DXMT_LOG_LEVEL="info"
 D3D11_MS="$LAST_PROBE_MS"
+
+D3D12_MS="skipped"
+if [[ "$WITH_D3D12" -eq 1 ]]; then
+  run_probe "5/5 d3d12_smoke.exe (vkd3d-proton 3.1 + KosmicKrisp Vulkan 1.4 -> Metal 4)" \
+    "G:\\d3d12_smoke.exe" \
+    "[PASS] d3d12_smoke presented 30 frames" \
+    "$LOGS_DIR/d3d12_smoke.log" \
+    WINEDLLOVERRIDES="mscoree,mshtml=;d3d12,d3d12core=n,b" \
+    VK_ICD_FILENAMES="$VULKAN_ICD_JSON" \
+    VKD3D_DEBUG="warn" \
+    VKD3D_SHADER_CACHE_PATH="$SHADER_VAULT_DIR/vkd3d-proton" \
+    MESA_SHADER_CACHE_DIR="$SHADER_VAULT_DIR/kosmickrisp"
+  D3D12_MS="$LAST_PROBE_MS"
+fi
 
 echo "[STEP 3] Reaping wineserver and verifying zero orphan Wine processes..."
 reap_start="$(now_ms)"
@@ -218,5 +242,6 @@ printf "  %-42s %8s ms\n" "1. pe_exit64.exe (cold wineserver boot):" "$PE64_MS"
 printf "  %-42s %8s ms\n" "2. pe_exit32.exe (WoW64 warm prefix):" "$PE32_MS"
 printf "  %-42s %8s ms\n" "3. d3d9_smoke.exe (DXVK + KosmicKrisp):" "$D3D9_MS"
 printf "  %-42s %8s ms\n" "4. d3d11_smoke.exe (DXMT 1-Hop Metal 4):" "$D3D11_MS"
+printf "  %-42s %8s ms\n" "5. d3d12_smoke.exe (vkd3d + KosmicKrisp):" "$D3D12_MS"
 printf "  %-42s %8s ms\n" "wineserver -k/-w Clean Teardown:" "$REAP_MS"
 echo "========================================================================"

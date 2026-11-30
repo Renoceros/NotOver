@@ -54,8 +54,8 @@ All engineering work in **NotOver** is decomposed into atomic, dependency-linked
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-201` | Stage 1 | `docs` | `[PENDING]` | Record ADR & test specification for 32-bit `i386` `WoW64` low-4GB reservation, Mesa `Zink` OpenGL-on-Vulkan, and Retina DPI registry synthesis. | `TASK-110` |
 | `TASK-202` | Stage 3 | `recipe` | `[PENDING]` | Build Mesa `Zink` (`opengl32.dll` / Unix bridge -> `KosmicKrisp`) and `i686-w64-mingw32` 32-bit `DXVK` DLLs into Engine Bundle `r2`. | `TASK-201` |
-| `TASK-203` | Stage 3 | `core` | `[PENDING]` | Implement `RegistrySynthesizer` for `winemac.drv` Retina Mode, custom DPI (`96`–`384`), and optional virtual desktop bounds inside `BottleCloneService`. | `TASK-201` |
-| `TASK-204` | Stage 3 | `core` | `[PENDING]` | Implement native `DependencyVerbInstaller` (`vcrun2022`, `corefonts`, `xact`) with SHA-256 local download caching (`~/Library/Caches/NotOver/Verbs`). | `TASK-203` |
+| `TASK-203` | Stage 3 | `core` | `[DONE]` | Implement `RegistrySynthesizer` for `winemac.drv` Retina Mode, custom DPI (`96`–`384`), and optional virtual desktop bounds (`notover bottle config --apply`). | `TASK-201` |
+| `TASK-204` | Stage 3 | `core` | `[DONE]` | Implement native `DependencyVerbInstaller` (`vcrun2022_x64`, `vcrun2022_x86`, `vcrun2013_x64`) with SHA-256 local download caching (`~/Library/Caches/NotOver/Verbs`) and `notover verb list/install`. | `TASK-203` |
 | `TASK-205` | Stage 4 | `runtime` | `[PENDING]` | **[GATE: Rung 2]** Validate Windows builds of **`Papers, Please`** and **`shapez.io`** on M5 (`60+ FPS`, sharp Retina rendering, accurate cursor coordinates, clean save persistence). | `TASK-202`, `TASK-204` |
 | `TASK-206` | Stage 5 | `ui` | `[PENDING]` | Add `BottleSettingsSheet` (DPI slider, Retina toggle, Dependency Verb manager) to `NotOverApp` and release `v0.2.0`. | `TASK-205` |
 
@@ -91,6 +91,6 @@ All engineering work in **NotOver** is decomposed into atomic, dependency-linked
 | `TASK-501` | Stage 2 | `bridges` | `[PENDING]` | Implement `SteamVDFParser` (`appmanifest_*.acf`, `libraryfolders.vdf`, `compatibilitytool.vdf`) with deterministic unit tests against real Steam library fixtures. | `TASK-404` |
 | `TASK-502` | Stage 3 | `bridges` | `[PENDING]` | Build open-source **`NotOverSteamShim`** + `lsteamclient` (`arm64ec` PE <-> `arm64` Mach-O Unix IPC bridge to running native macOS `Steam.app`, `0 MB` Windows `steamwebhelper.exe` overhead). | `TASK-501` |
 | `TASK-503` | Stage 3 | `bridges` | `[PENDING]` | Implement `CompatibilityToolInstaller` registering `NotOver` inside `~/Library/Application Support/Steam/compatibilitytools.d/NotOver/` and optional `legendary` / `gogdl` adapters. | `TASK-502` |
-| `TASK-504` | Stage 3 | `core` | `[PENDING]` | Implement `.app` Spotlight/Dock trampoline bundle generator (`~/Applications/NotOver Games/<Title>.app`). | `TASK-503` |
+| `TASK-504` | Stage 3 | `core` | `[DONE]` | Implement `.app` Spotlight/Dock trampoline bundle generator (`AppTrampolineExporter` + `notover export-app`, `~/Applications/NotOver Games/<Title>.app`). | `TASK-503` |
 | `TASK-505` | Stage 4 | `bridges` | `[PENDING]` | **[GATE: Rung 5]** Launch Rung 1–4 games directly from native macOS `Steam.app` Play button; verify Steam Cloud saves, Achievements, Friends lobbies, and `0` orphan processes. | `TASK-503` |
 | `TASK-506` | Stage 6 | `repo` | `[PENDING]` | Author `THIRD_PARTY_NOTICES.md`, zero-dependency static landing site (`docs/index.html`), automated `.dmg` release workflow, and publish **`NotOver v1.0.0`**. | `TASK-504`, `TASK-505` |

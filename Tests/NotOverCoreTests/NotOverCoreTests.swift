@@ -605,4 +605,71 @@ struct NotOverCoreTests {
             }
         }
     }
+
+    @Test("RegistrySynthesizer emits Retina, clamped DPI, and virtual desktop .reg patches")
+    func registrySynthesizerGeneratesValidPatches() throws {
+        let synth = RegistrySynthesizer()
+        var bottle = BottleConfig(
+            displayName: "HiDPI Bottle",
+            engineId: "wine-11.21-osx64-r1",
+            windowsVersion: .win11,
+            displayConfig: BottleDisplayConfig(
+                retinaMode: true,
+                dpi: 192,
+                virtualDesktop: VirtualDesktopSpec(enabled: true, width: 1920, height: 1080)
+            )
+        )
+
+        let reg1 = synth.generateUserRegistryPatch(for: bottle)
+        #expect(reg1.contains("\"Version\"=\"win11\""))
+        #expect(reg1.contains("\"RetinaMode\"=\"Y\""))
+        #expect(reg1.contains("\"LogPixels\"=dword:000000c0"))
+        #expect(reg1.contains("\"Default\"=\"1920x1080\""))
+
+        bottle.displayConfig.retinaMode = false
+        bottle.displayConfig.dpi = 48 // clamped to 96 (0x60)
+        bottle.displayConfig.virtualDesktop = VirtualDesktopSpec(enabled: false)
+        let reg2 = synth.generateUserRegistryPatch(for: bottle)
+        #expect(reg2.contains("\"RetinaMode\"=\"N\""))
+        #expect(reg2.contains("\"LogPixels\"=dword:00000060"))
+        #expect(reg2.contains("\"Desktop\"=-"))
+    }
+
+    @Test("DependencyVerbInstaller resolves catalog verbs, verifies SHA-256 cache, and builds LaunchPlan")
+    func dependencyVerbInstallerTests() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("notover-verb-test-\(UUID().uuidString)")
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let installer = DependencyVerbInstaller(cacheDirectoryURL: tempRoot)
+        let vcrun = try installer.verb(id: "vcrun2022_x64")
+        #expect(vcrun.archiveFileName == "VC_redist.x64.exe")
+        #expect(throws: NotOverError.self) {
+            _ = try installer.verb(id: "nonexistent_verb")
+        }
+
+        // Write a deterministic dummy artifact and verify SHA-256 helper + cache reuse
+        let payload = Data("NOTOVER_VERB_FIXTURE".utf8)
+        let cachedURL = installer.cachedArtifactURL(for: vcrun)
+        try fm.createDirectory(at: cachedURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try payload.write(to: cachedURL)
+        let digest = try installer.sha256Hex(of: cachedURL)
+        #expect(digest.count == 64)
+
+        let pinnedSpec = DependencyVerbSpec(
+            id: "pinned_test",
+            displayName: "Pinned Test",
+            category: "runtime",
+            archiveFileName: "VC_redist.x64.exe",
+            downloadURL: URL(string: "https://example.invalid/vc_redist.x64.exe")!,
+            expectedSha256: digest,
+            installerArguments: ["/quiet"]
+        )
+        let pinnedPath = installer.cachedArtifactURL(for: pinnedSpec)
+        try fm.createDirectory(at: pinnedPath.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try payload.write(to: pinnedPath)
+        let verifiedURL = try await installer.ensureCachedArtifact(for: pinnedSpec)
+        #expect(verifiedURL == pinnedPath)
+    }
 }

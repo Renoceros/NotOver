@@ -37,10 +37,14 @@ struct NotOverCLIEntry {
             try await runEngine(args: rest, paths: paths)
         case "bottle":
             try await runBottle(args: rest, paths: paths)
+        case "verb":
+            try await runVerb(args: rest, paths: paths)
         case "game":
             try await runGame(args: rest, paths: paths)
         case "run":
             try await runLaunch(args: rest, paths: paths)
+        case "export-app":
+            try await runExportApp(args: rest, paths: paths)
         case "steam":
             try await runSteam(args: rest, paths: paths)
         default:
@@ -60,11 +64,15 @@ struct NotOverCLIEntry {
           notover engine list
           notover bottle list
           notover bottle create <name> [--engine <engine-id>] [--win win10|win11|win7]
+          notover bottle config <bottle-uuid> [--retina true|false] [--dpi <96..384>] [--win win10|win11|win7] [--sync msync|esync|server] [--apply]
           notover bottle delete <bottle-uuid>
+          notover verb list
+          notover verb install <verb-id> --bottle <bottle-uuid>
           notover game list
           notover game add --title <title> --exe <path> [--bottle <uuid>] [--steam-appid <id>] [--rung <0..5>]
           notover game delete <game-uuid>
           notover run <game-uuid-or-title> [--metal-hud] [--backend <id>] [--icd <id>] [--trace] [--timeout <sec>] [--record-benchmark] [-- <exe-args>...]
+          notover export-app <game-uuid-or-title> [--out <dir>]
           notover steam list
           notover steam install <appid> [--qr | --user <username>] [--title <title>] [--rung <0..5>]
           notover steam register-compat-tool
@@ -235,9 +243,145 @@ struct NotOverCLIEntry {
             try service.deleteBottle(id: id)
             print("[DELETED] Bottle \(id.uuidString)")
 
+        case "config":
+            guard args.count >= 2, let id = UUID(uuidString: args[1]) else {
+                throw NotOverError.configurationInvalid(reason: "Usage: notover bottle config <bottle-uuid> [--retina true|false] [--dpi <96..384>] [--win win10|win11|win7] [--sync msync|esync|server] [--apply]")
+            }
+            let rest = Array(args.dropFirst(2))
+            var (config, _, prefixURL) = try service.loadBottle(id: id)
+
+            if let retinaRaw = flagValue("--retina", in: rest) {
+                config.displayConfig.retinaMode = (retinaRaw.lowercased() == "true" || retinaRaw == "1")
+            }
+            if let dpiRaw = flagValue("--dpi", in: rest), let dpi = Int(dpiRaw) {
+                config.displayConfig.dpi = max(96, min(384, dpi))
+            }
+            if let winRaw = flagValue("--win", in: rest), let winVer = WindowsVersion(rawValue: winRaw) {
+                config.windowsVersion = winVer
+            }
+            if let syncRaw = flagValue("--sync", in: rest), let sync = SyncPrimitive(rawValue: syncRaw) {
+                config.syncPrimitive = sync
+            }
+
+            try service.saveBottle(config)
+            let regURL = try RegistrySynthesizer().writeRegistryPatchFile(for: config, inside: prefixURL)
+            print("[UPDATED] Bottle \(id.uuidString) | retina=\(config.displayConfig.retinaMode) dpi=\(config.displayConfig.dpi) win=\(config.windowsVersion.rawValue) sync=\(config.syncPrimitive.rawValue)")
+            print("[REG] Synthesized \(regURL.path)")
+
+            if rest.contains("--apply") {
+                let registry = EngineRegistryActor(paths: paths)
+                let (engine, engineRoot) = try await registry.engine(id: config.engineId)
+                let resolved = engine.resolvedPaths(rootDirectory: engineRoot)
+                let wineLibURL = resolved.rootURL.appendingPathComponent("wine/lib").standardizedFileURL
+                let plan = LaunchPlan(
+                    gameId: UUID(),
+                    title: "Regedit Apply",
+                    bottleId: config.bottleId,
+                    engineId: engine.engineId,
+                    translationProfile: engine.translationProfile,
+                    prefixURL: prefixURL,
+                    wineExecutableURL: resolved.wineBinaryURL,
+                    wineserverExecutableURL: resolved.wineserverBinaryURL,
+                    targetExecutableURL: resolved.wineBinaryURL,
+                    windowsExecutablePath: nil,
+                    workingDirectoryURL: prefixURL,
+                    arguments: ["regedit", "/S", "C:\\windows\\temp\\notover-display.reg"],
+                    environment: [
+                        "WINEPREFIX": prefixURL.path,
+                        "WINELOADER": resolved.wineBinaryURL.path,
+                        "WINESERVER": resolved.wineserverBinaryURL.path,
+                        "WINEDEBUG": "-all",
+                        "DYLD_FALLBACK_LIBRARY_PATH": [resolved.unixLibDirURL.path, wineLibURL.path, "/usr/lib"].joined(separator: ":")
+                    ],
+                    graphicsRoute: GraphicsRoute(backend: .gdiSoftware, vulkanIcd: .none)
+                )
+                let summary = try await WineProcessSupervisor().execute(plan: plan)
+                print("[APPLIED] regedit exit=\(summary.exitCode) cleanReap=\(summary.reaperCleanShutdown)")
+            }
+
         default:
             throw NotOverError.configurationInvalid(reason: "Unknown bottle command '\(sub)'")
         }
+    }
+
+    // MARK: - Verb
+
+    private static func runVerb(args: [String], paths: AppPaths) async throws {
+        let sub = args.first ?? "list"
+        let installer = DependencyVerbInstaller()
+
+        switch sub {
+        case "list":
+            for spec in DependencyVerbInstaller.builtinCatalog {
+                print("\(spec.id) | \(spec.category) | \(spec.displayName)")
+            }
+
+        case "install":
+            let rest = Array(args.dropFirst())
+            guard let verbId = rest.first(where: { !$0.hasPrefix("--") }),
+                  let bottleStr = flagValue("--bottle", in: rest),
+                  let bottleId = UUID(uuidString: bottleStr) else {
+                throw NotOverError.configurationInvalid(reason: "Usage: notover verb install <verb-id> --bottle <bottle-uuid>")
+            }
+
+            let spec = try installer.verb(id: verbId)
+            let bottleService = BottleCloneService(paths: paths)
+            var (bottle, _, prefixURL) = try bottleService.loadBottle(id: bottleId)
+            let (engine, engineRoot) = try await EngineRegistryActor(paths: paths).engine(id: bottle.engineId)
+
+            print("[VERB] Ensuring cached artifact for '\(spec.id)'...")
+            let artifactURL = try await installer.ensureCachedArtifact(for: spec)
+            let plan = installer.synthesizeVerbLaunchPlan(
+                spec: spec,
+                artifactURL: artifactURL,
+                bottle: bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRoot
+            )
+
+            let summary = try await WineProcessSupervisor().execute(plan: plan)
+            guard summary.exitCode == 0 else {
+                throw NotOverError.configurationInvalid(reason: "Verb '\(spec.id)' installer exited with code \(summary.exitCode)")
+            }
+            if !bottle.installedVerbs.contains(spec.id) {
+                bottle.installedVerbs.append(spec.id)
+                try bottleService.saveBottle(bottle)
+            }
+            print("[INSTALLED] Verb '\(spec.id)' applied to bottle \(bottleId.uuidString) in \(summary.wallClockDurationMs)ms")
+
+        default:
+            throw NotOverError.configurationInvalid(reason: "Unknown verb command '\(sub)'")
+        }
+    }
+
+    // MARK: - Export App
+
+    private static func runExportApp(args: [String], paths: AppPaths) async throws {
+        guard let query = args.first(where: { !$0.hasPrefix("--") }) else {
+            throw NotOverError.configurationInvalid(reason: "Usage: notover export-app <game-uuid-or-title> [--out <dir>]")
+        }
+        let store = GameCatalogStore(paths: paths)
+        let games = try await store.listGames()
+        let matched: GameProfile
+        if let uuid = UUID(uuidString: query), let exact = games.first(where: { $0.gameId == uuid }) {
+            matched = exact
+        } else if let byTitle = games.first(where: { $0.title.localizedCaseInsensitiveContains(query) }) {
+            matched = byTitle
+        } else {
+            throw NotOverError.configurationInvalid(reason: "No registered game matching '\(query)'")
+        }
+
+        let selfExe = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
+        let destDir = flagValue("--out", in: args).map { URL(fileURLWithPath: $0).standardizedFileURL }
+            ?? AppTrampolineExporter.defaultExportDirectoryURL()
+
+        let exportedURL = try AppTrampolineExporter().exportTrampoline(
+            for: matched,
+            notoverCLIURL: selfExe,
+            destinationDirectoryURL: destDir
+        )
+        print("[EXPORTED] \(exportedURL.path)")
     }
 
     // MARK: - Game

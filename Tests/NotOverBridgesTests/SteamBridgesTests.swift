@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import NotOverModels
 @testable import NotOverBridges
 
 @Suite("NotOverBridges Steam VDF & Discovery Suite")
@@ -75,5 +76,43 @@ struct SteamBridgesTests {
         )
         #expect(fm.fileExists(atPath: compatDir.appendingPathComponent("compatibilitytool.vdf").path))
         #expect(fm.fileExists(atPath: compatDir.appendingPathComponent("toolmanifest.vdf").path))
+    }
+
+    @Test("AppTrampolineExporter creates valid executable .app bundle with Info.plist")
+    func exportAppTrampolineBundle() throws {
+        let fm = FileManager.default
+        let tempOut = fm.temporaryDirectory.appendingPathComponent("notover-trampoline-\(UUID().uuidString)")
+        try fm.createDirectory(at: tempOut, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempOut) }
+
+        let game = GameProfile(
+            title: "Papers, Please: Test",
+            bottleId: UUID(),
+            executablePath: "/Games/PapersPlease.exe",
+            peMetadata: PEMetadata(
+                machine: .x86_64,
+                is64Bit: true,
+                subsystem: .windowsGui,
+                sectionAlignmentBytes: 4096,
+                importedGraphicsApis: [.d3d11],
+                detectedRuntimeTags: [.unityIl2cpp]
+            ),
+            graphicsRoute: GraphicsRoute(backend: .dxmtD3d11, vulkanIcd: .none)
+        )
+
+        let bundleURL = try AppTrampolineExporter().exportTrampoline(
+            for: game,
+            notoverCLIURL: URL(fileURLWithPath: "/usr/local/bin/notover"),
+            destinationDirectoryURL: tempOut
+        )
+
+        let plistURL = bundleURL.appendingPathComponent("Contents/Info.plist")
+        let launchURL = bundleURL.appendingPathComponent("Contents/MacOS/launch")
+        #expect(fm.fileExists(atPath: plistURL.path))
+        #expect(fm.isExecutableFile(atPath: launchURL.path))
+
+        let launchText = try String(contentsOf: launchURL, encoding: .utf8)
+        #expect(launchText.contains(game.gameId.uuidString))
+        #expect(launchText.contains("'/usr/local/bin/notover' run"))
     }
 }

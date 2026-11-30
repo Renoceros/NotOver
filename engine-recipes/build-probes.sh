@@ -64,8 +64,15 @@ echo "[BUILD 4/4] Compiling d3d11_smoke.exe (PE32+ x86_64 Direct3D 11)..."
   -o "$PROBES_OUT_DIR/d3d11_smoke.exe"
 "$STRIP_BIN" "$PROBES_OUT_DIR/d3d11_smoke.exe"
 
+echo "[BUILD 5/5] Compiling d3d12_smoke.exe (PE32+ x86_64 Direct3D 12)..."
+"$CC_X64" "${COMMON_CFLAGS[@]}" \
+  "$PROBES_SRC_DIR/d3d12_smoke.c" \
+  -ld3d12 -ldxgi -luuid -lgdi32 -luser32 \
+  -o "$PROBES_OUT_DIR/d3d12_smoke.exe"
+"$STRIP_BIN" "$PROBES_OUT_DIR/d3d12_smoke.exe"
+
 echo "[VERIFY] Inspecting compiled PE probe headers and SHA-256 digests..."
-for exe in pe_exit64.exe pe_exit32.exe d3d9_smoke.exe d3d11_smoke.exe; do
+for exe in pe_exit64.exe pe_exit32.exe d3d9_smoke.exe d3d11_smoke.exe d3d12_smoke.exe; do
   full="$PROBES_OUT_DIR/$exe"
   if [[ ! -f "$full" ]]; then
     echo "[FAIL] Missing output binary: $full" >&2
