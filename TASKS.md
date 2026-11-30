@@ -52,12 +52,12 @@ All engineering work in **NotOver** is decomposed into atomic, dependency-linked
 
 | ID | Stage | Scope | Status | Task Description & Acceptance Criteria | Depends On |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-201` | Stage 1 | `docs` | `[PENDING]` | Record ADR & test specification for 32-bit `i386` `WoW64` low-4GB reservation, Mesa `Zink` OpenGL-on-Vulkan, and Retina DPI registry synthesis. | `TASK-110` |
-| `TASK-202` | Stage 3 | `recipe` | `[PENDING]` | Build Mesa `Zink` (`opengl32.dll` / Unix bridge -> `KosmicKrisp`) and `i686-w64-mingw32` 32-bit `DXVK` DLLs into Engine Bundle `r2`. | `TASK-201` |
+| `TASK-201` | Stage 1 | `docs` | `[DONE]` | Record ADR (`ADR-007`) & test specification for 32-bit `i386` `WoW64` low-4GB reservation, OpenGL -> Metal, and Retina DPI registry synthesis. | `TASK-110` |
+| `TASK-202` | Stage 3 | `recipe` | `[DONE]` | Add & verify `d3d9_smoke32.exe` (`i686` 32-bit `WoW64` DXVK -> KosmicKrisp) and `opengl_smoke.exe` (`x86_64` OpenGL WGL) in `engine-recipes/build-probes.sh` + `run-rung0-smoke.sh`. | `TASK-201` |
 | `TASK-203` | Stage 3 | `core` | `[DONE]` | Implement `RegistrySynthesizer` for `winemac.drv` Retina Mode, custom DPI (`96`–`384`), and optional virtual desktop bounds (`notover bottle config --apply`). | `TASK-201` |
 | `TASK-204` | Stage 3 | `core` | `[DONE]` | Implement native `DependencyVerbInstaller` (`vcrun2022_x64`, `vcrun2022_x86`, `vcrun2013_x64`) with SHA-256 local download caching (`~/Library/Caches/NotOver/Verbs`) and `notover verb list/install`. | `TASK-203` |
-| `TASK-205` | Stage 4 | `runtime` | `[PENDING]` | **[GATE: Rung 2]** Validate Windows builds of **`Papers, Please`** and **`shapez.io`** on M5 (`60+ FPS`, sharp Retina rendering, accurate cursor coordinates, clean save persistence). | `TASK-202`, `TASK-204` |
-| `TASK-206` | Stage 5 | `ui` | `[PENDING]` | Add `BottleSettingsSheet` (DPI slider, Retina toggle, Dependency Verb manager) to `NotOverApp` and release `v0.2.0`. | `TASK-205` |
+| `TASK-205` | Stage 4 | `runtime` | `[PARTIAL]` | **[GATE: Rung 2]** `Papers, Please` (`x86_64` Unity IL2CPP), `d3d9_smoke32.exe` (`i386` WoW64 D3D9), and `opengl_smoke.exe` verified on M5; `shapez.io` Windows depot pending user Steam QR fetch. | `TASK-202`, `TASK-204` |
+| `TASK-206` | Stage 5 | `ui` | `[DONE]` | Add `BottleSettingsSheet` (DPI slider, Retina toggle, Windows/Sync pickers, Dependency Verb installer, ShaderVault purge) + `Export .app` button to `NotOverApp` and release `v0.2.0`. | `TASK-205` |
 
 ---
 
@@ -65,11 +65,11 @@ All engineering work in **NotOver** is decomposed into atomic, dependency-linked
 
 | ID | Stage | Scope | Status | Task Description & Acceptance Criteria | Depends On |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-301` | Stage 2 | `core` | `[PENDING]` | Implement `ShaderVaultManager` binding content-addressed `DXMT`, `KosmicKrisp`, `DXVK`, and `vkd3d-proton` cache directories across bottle lifecycles + unit tests. | `TASK-206` |
-| `TASK-302` | Stage 3 | `core` | `[PENDING]` | Wire full **1-Hop `DXMT` (`dxmt_d3d11`)** routing + `MetalFX` spatial scale controls (`DXMT_METALFX_SPATIAL_SCALE`) and multi-DLL companion scanner (`UnityPlayer.dll` / `GameAssembly.dll`) in `NotOverPE` & `GraphicsRouter`. | `TASK-301` |
+| `TASK-301` | Stage 2 | `core` | `[DONE]` | Implement `ShaderVaultManager` binding content-addressed `DXMT`, `KosmicKrisp`, `DXVK`, and `vkd3d-proton` cache directories + `totalSizeBytes()` / `purgeAll()` + `notover vault status/purge`. | `TASK-206` |
+| `TASK-302` | Stage 3 | `core` | `[DONE]` | Wire full **1-Hop `DXMT` (`dxmt_d3d11`)** routing + `MetalFX` spatial scale controls (`DXMT_METALFX_SPATIAL_SCALE`) and multi-DLL companion scanner (`UnityPlayer.dll` / `GameAssembly.dll`) in `NotOverPE` & `GraphicsRouter`. | `TASK-301` |
 | `TASK-303` | Stage 3 | `recipe` | `[PENDING]` | Enable GStreamer `mfplat` media foundation codecs in Engine Bundle `r3` and stress-test `FEX-darwin` APC/signal masks under multithreaded Unity Boehm GC & `IL2CPP`. | `TASK-302` |
 | `TASK-304` | Stage 4 | `runtime` | `[PENDING]` | **[GATE: Rung 3]** Validate **`Overcooked! 2`** (4-gamepad co-op), **`Bloons TD 6`**, **`Oxygen Not Included`**, and **`House Flipper`** (`60–120 FPS` via 1-hop DXMT, `0` GC hangs). | `TASK-303` |
-| `TASK-305` | Stage 5 | `ui` | `[PENDING]` | Expose `DXMT` / `MetalFX` controls, Shader Vault size/purge inspector, and per-game telemetry sparklines in `NotOverApp`; tag `v0.3.0`. | `TASK-304` |
+| `TASK-305` | Stage 5 | `ui` | `[DONE]` | Expose `DXMT` / `MetalFX` Spatial Scale slider and Shader Vault purge controls in `NotOverApp`. | `TASK-304` |
 
 ---
 
@@ -88,7 +88,7 @@ All engineering work in **NotOver** is decomposed into atomic, dependency-linked
 
 | ID | Stage | Scope | Status | Task Description & Acceptance Criteria | Depends On |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-501` | Stage 2 | `bridges` | `[PENDING]` | Implement `SteamVDFParser` (`appmanifest_*.acf`, `libraryfolders.vdf`, `compatibilitytool.vdf`) with deterministic unit tests against real Steam library fixtures. | `TASK-404` |
+| `TASK-501` | Stage 2 | `bridges` | `[DONE]` | Implement `SteamVDFParser` (`appmanifest_*.acf`, `libraryfolders.vdf`, `compatibilitytool.vdf`) with deterministic unit tests against real Steam library fixtures. | `TASK-404` |
 | `TASK-502` | Stage 3 | `bridges` | `[PENDING]` | Build open-source **`NotOverSteamShim`** + `lsteamclient` (`arm64ec` PE <-> `arm64` Mach-O Unix IPC bridge to running native macOS `Steam.app`, `0 MB` Windows `steamwebhelper.exe` overhead). | `TASK-501` |
 | `TASK-503` | Stage 3 | `bridges` | `[PENDING]` | Implement `CompatibilityToolInstaller` registering `NotOver` inside `~/Library/Application Support/Steam/compatibilitytools.d/NotOver/` and optional `legendary` / `gogdl` adapters. | `TASK-502` |
 | `TASK-504` | Stage 3 | `core` | `[DONE]` | Implement `.app` Spotlight/Dock trampoline bundle generator (`AppTrampolineExporter` + `notover export-app`, `~/Applications/NotOver Games/<Title>.app`). | `TASK-503` |

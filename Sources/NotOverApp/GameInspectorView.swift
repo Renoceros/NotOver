@@ -5,6 +5,7 @@ struct GameInspectorView: View {
     @Bindable var store: AppStore
     let game: GameProfile
     @State private var showEnvPreview = false
+    @State private var showBottleSettings = false
 
     private var isRunning: Bool {
         store.runningGameIds.contains(game.gameId)
@@ -21,6 +22,9 @@ struct GameInspectorView: View {
                 environmentPreviewSection
             }
             .padding(24)
+        }
+        .sheet(isPresented: $showBottleSettings) {
+            BottleSettingsSheet(store: store, game: game)
         }
     }
 
@@ -79,6 +83,19 @@ struct GameInspectorView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(store.engines.isEmpty)
+                }
+
+                Button {
+                    showBottleSettings = true
+                } label: {
+                    Label("Bottle", systemImage: "slider.horizontal.3")
+                }
+                .disabled(isRunning)
+
+                Button {
+                    store.exportAppShortcut(for: game)
+                } label: {
+                    Label("Export .app", systemImage: "arrow.up.forward.app")
                 }
 
                 Button(role: .destructive) {
@@ -148,6 +165,27 @@ struct GameInspectorView: View {
                             }
                         )
                     )
+                }
+
+                if game.graphicsRoute.backend == .dxmtD3d11 {
+                    HStack {
+                        Text(String(format: "MetalFX Spatial Scale: %.2fx", game.graphicsRoute.metalFxSpatialScale))
+                            .font(.caption.monospaced())
+                            .frame(width: 220, alignment: .leading)
+                        Slider(
+                            value: Binding(
+                                get: { game.graphicsRoute.metalFxSpatialScale },
+                                set: { newScale in
+                                    var updated = game
+                                    updated.graphicsRoute.metalFxSpatialScale = newScale
+                                    Task { await store.updateGame(updated) }
+                                }
+                            ),
+                            in: 1.0...2.0,
+                            step: 0.25
+                        )
+                        .frame(maxWidth: 220)
+                    }
                 }
 
                 Text("Selection Mode: \(game.graphicsRoute.selectionMode.rawValue)")

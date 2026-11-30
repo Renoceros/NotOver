@@ -43,6 +43,34 @@ public struct ShaderVaultManager: Sendable {
         ]
     }
 
+    public func totalSizeBytes() -> Int64 {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: paths.shaderVaultDirURL.path),
+              let enumerator = fm.enumerator(
+                  at: paths.shaderVaultDirURL,
+                  includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]
+              ) else {
+            return 0
+        }
+
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            if let vals = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+               vals.isRegularFile == true {
+                total += Int64(vals.fileSize ?? 0)
+            }
+        }
+        return total
+    }
+
+    public func purgeAll() throws {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: paths.shaderVaultDirURL.path) {
+            try fm.removeItem(at: paths.shaderVaultDirURL)
+        }
+        try fm.createDirectory(at: paths.shaderVaultDirURL, withIntermediateDirectories: true)
+    }
+
     private static func sanitizeSegment(_ raw: String, label: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != ".", trimmed != ".." else {

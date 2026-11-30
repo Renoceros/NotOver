@@ -181,7 +181,25 @@ run_probe "3/4 d3d9_smoke.exe (DXVK 3.2 + KosmicKrisp Vulkan 1.4 -> Metal 4)" \
   MESA_SHADER_CACHE_DIR="$SHADER_VAULT_DIR/kosmickrisp"
 D3D9_MS="$LAST_PROBE_MS"
 
-run_probe "4/5 d3d11_smoke.exe (DXMT 0.80 1-Hop -> Metal 4)" \
+run_probe "4/6 d3d9_smoke32.exe (WoW64 i386 DXVK 3.2 + KosmicKrisp -> Metal 4)" \
+  "G:\\d3d9_smoke32.exe" \
+  "[PASS] d3d9_smoke presented 30 frames" \
+  "$LOGS_DIR/d3d9_smoke32.log" \
+  WINEDLLOVERRIDES="mscoree,mshtml=;d3d9=n,b" \
+  VK_ICD_FILENAMES="$VULKAN_ICD_JSON" \
+  DXVK_LOG_LEVEL="info" \
+  DXVK_STATE_CACHE_PATH="$SHADER_VAULT_DIR/dxvk" \
+  MESA_SHADER_CACHE_DIR="$SHADER_VAULT_DIR/kosmickrisp"
+D3D9_32_MS="$LAST_PROBE_MS"
+
+run_probe "5/6 opengl_smoke.exe (x86_64 OpenGL WGL)" \
+  "G:\\opengl_smoke.exe" \
+  "[PASS] opengl_smoke presented 30 frames" \
+  "$LOGS_DIR/opengl_smoke.log" \
+  WINEDLLOVERRIDES="mscoree,mshtml="
+OPENGL_MS="$LAST_PROBE_MS"
+
+run_probe "6/6 d3d11_smoke.exe (DXMT 0.80 1-Hop -> Metal 4)" \
   "G:\\d3d11_smoke.exe" \
   "[PASS] d3d11_smoke presented 30 frames" \
   "$LOGS_DIR/d3d11_smoke.log" \
@@ -241,7 +259,9 @@ printf "  %-42s %8s ms\n" "APFS CoW Bottle Clone (cp -cR):" "$CLONE_MS"
 printf "  %-42s %8s ms\n" "1. pe_exit64.exe (cold wineserver boot):" "$PE64_MS"
 printf "  %-42s %8s ms\n" "2. pe_exit32.exe (WoW64 warm prefix):" "$PE32_MS"
 printf "  %-42s %8s ms\n" "3. d3d9_smoke.exe (DXVK + KosmicKrisp):" "$D3D9_MS"
-printf "  %-42s %8s ms\n" "4. d3d11_smoke.exe (DXMT 1-Hop Metal 4):" "$D3D11_MS"
+printf "  %-42s %8s ms\n" "4. d3d9_smoke32.exe (WoW64 i386 DXVK):" "$D3D9_32_MS"
+printf "  %-42s %8s ms\n" "5. opengl_smoke.exe (x86_64 OpenGL WGL):" "$OPENGL_MS"
+printf "  %-42s %8s ms\n" "6. d3d11_smoke.exe (DXMT 1-Hop Metal 4):" "$D3D11_MS"
 printf "  %-42s %8s ms\n" "5. d3d12_smoke.exe (vkd3d + KosmicKrisp):" "$D3D12_MS"
 printf "  %-42s %8s ms\n" "wineserver -k/-w Clean Teardown:" "$REAP_MS"
 echo "========================================================================"

@@ -39,6 +39,8 @@ struct NotOverCLIEntry {
             try await runBottle(args: rest, paths: paths)
         case "verb":
             try await runVerb(args: rest, paths: paths)
+        case "vault":
+            try runVault(args: rest, paths: paths)
         case "game":
             try await runGame(args: rest, paths: paths)
         case "run":
@@ -68,6 +70,7 @@ struct NotOverCLIEntry {
           notover bottle delete <bottle-uuid>
           notover verb list
           notover verb install <verb-id> --bottle <bottle-uuid>
+          notover vault status | purge
           notover game list
           notover game add --title <title> --exe <path> [--bottle <uuid>] [--steam-appid <id>] [--rung <0..5>]
           notover game delete <game-uuid>
@@ -352,6 +355,24 @@ struct NotOverCLIEntry {
 
         default:
             throw NotOverError.configurationInvalid(reason: "Unknown verb command '\(sub)'")
+        }
+    }
+
+    // MARK: - Vault
+
+    private static func runVault(args: [String], paths: AppPaths) throws {
+        let sub = args.first ?? "status"
+        let manager = ShaderVaultManager(paths: paths)
+        switch sub {
+        case "status":
+            let bytes = manager.totalSizeBytes()
+            let mb = Double(bytes) / 1_048_576.0
+            print(String(format: "[VAULT] %@ | size=%.2f MB (%lld bytes)", paths.shaderVaultDirURL.path, mb, bytes))
+        case "purge":
+            try manager.purgeAll()
+            print("[PURGED] Cleared global ShaderVault at \(paths.shaderVaultDirURL.path)")
+        default:
+            throw NotOverError.configurationInvalid(reason: "Unknown vault command '\(sub)'")
         }
     }
 

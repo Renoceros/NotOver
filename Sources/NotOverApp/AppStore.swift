@@ -309,6 +309,108 @@ public final class AppStore {
         }
     }
 
+    public func saveAndApplyBottleConfig(_ updated: BottleConfig) {
+        isBusy = true
+        let currentBottleService = self.bottleService
+        let currentRegistry = self.engineRegistry
+        let currentSupervisor = self.supervisor
+        Task {
+            defer { self.isBusy = false }
+            do {
+                try currentBottleService.saveBottle(updated)
+                let (_, _, prefixURL) = try currentBottleService.loadBottle(id: updated.bottleId)
+                _ = try RegistrySynthesizer().writeRegistryPatchFile(for: updated, inside: prefixURL)
+                let (engine, engineRoot) = try await currentRegistry.engine(id: updated.engineId)
+                let resolved = engine.resolvedPaths(rootDirectory: engineRoot)
+                let wineLibURL = resolved.rootURL.appendingPathComponent("wine/lib").standardizedFileURL
+                let plan = LaunchPlan(
+                    gameId: UUID(),
+                    title: "Regedit Apply",
+                    bottleId: updated.bottleId,
+                    engineId: engine.engineId,
+                    translationProfile: engine.translationProfile,
+                    prefixURL: prefixURL,
+                    wineExecutableURL: resolved.wineBinaryURL,
+                    wineserverExecutableURL: resolved.wineserverBinaryURL,
+                    targetExecutableURL: resolved.wineBinaryURL,
+                    windowsExecutablePath: nil,
+                    workingDirectoryURL: prefixURL,
+                    arguments: ["regedit", "/S", "C:\\windows\\temp\\notover-display.reg"],
+                    environment: [
+                        "WINEPREFIX": prefixURL.path,
+                        "WINELOADER": resolved.wineBinaryURL.path,
+                        "WINESERVER": resolved.wineserverBinaryURL.path,
+                        "WINEDEBUG": "-all",
+                        "DYLD_FALLBACK_LIBRARY_PATH": [resolved.unixLibDirURL.path, wineLibURL.path, "/usr/lib"].joined(separator: ":")
+                    ],
+                    graphicsRoute: GraphicsRoute(backend: .gdiSoftware, vulkanIcd: .none)
+                )
+                _ = try await currentSupervisor.execute(plan: plan)
+                await self.reloadAll()
+                self.statusMessage = "[SAVED] Bottle display & registry applied (DPI \(updated.displayConfig.dpi))."
+            } catch {
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func installVerb(_ verbId: String, into bottleId: UUID) {
+        isBusy = true
+        let currentBottleService = self.bottleService
+        let currentRegistry = self.engineRegistry
+        let currentSupervisor = self.supervisor
+        Task {
+            defer { self.isBusy = false }
+            do {
+                let installer = DependencyVerbInstaller()
+                let spec = try installer.verb(id: verbId)
+                var (bottle, _, prefixURL) = try currentBottleService.loadBottle(id: bottleId)
+                let (engine, engineRoot) = try await currentRegistry.engine(id: bottle.engineId)
+                let artifactURL = try await installer.ensureCachedArtifact(for: spec)
+                let plan = installer.synthesizeVerbLaunchPlan(
+                    spec: spec,
+                    artifactURL: artifactURL,
+                    bottle: bottle,
+                    prefixURL: prefixURL,
+                    engine: engine,
+                    engineRootURL: engineRoot
+                )
+                let summary = try await currentSupervisor.execute(plan: plan)
+                if summary.exitCode == 0 && !bottle.installedVerbs.contains(verbId) {
+                    bottle.installedVerbs.append(verbId)
+                    try currentBottleService.saveBottle(bottle)
+                }
+                await self.reloadAll()
+                self.statusMessage = "[VERB] '\(verbId)' exited \(summary.exitCode)."
+            } catch {
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func purgeShaderVault() {
+        do {
+            try ShaderVaultManager(paths: paths).purgeAll()
+            statusMessage = "[VAULT] Purged global ShaderVault caches."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func exportAppShortcut(for game: GameProfile) {
+        do {
+            let bundledCli = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/notover")
+            let fallbackCli = URL(fileURLWithPath: CommandLine.arguments[0])
+                .deletingLastPathComponent()
+                .appendingPathComponent("notover")
+            let cliURL = FileManager.default.isExecutableFile(atPath: bundledCli.path) ? bundledCli : fallbackCli
+            let exportedURL = try AppTrampolineExporter().exportTrampoline(for: game, notoverCLIURL: cliURL)
+            statusMessage = "[EXPORTED] \(exportedURL.path)"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     private func appendConsoleEntry(_ entry: LogEntry) {
         if consoleEntries.count >= 1000 {
             consoleEntries.removeFirst(consoleEntries.count - 999)

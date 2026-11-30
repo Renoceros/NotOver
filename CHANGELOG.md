@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
+### Added
+- **Cycle 2 Core & CLI Capabilities:**
+  - `RegistrySynthesizer` (`notover bottle config --apply`) for `winemac.drv` Retina Mode, `LogPixels` DPI (`96`–`384`), Windows version, and virtual desktop configuration (`ADR-007`).
+  - `DependencyVerbInstaller` (`notover verb list/install`) with SHA-256 local caching under `~/Library/Caches/NotOver/Verbs/`.
+  - `ShaderVaultManager` inspection & purge (`notover vault status/purge`).
+  - `AppTrampolineExporter` (`notover export-app`) generating standalone `.app` Spotlight/Dock shortcuts under `~/Applications/NotOver Games/`.
+- **SwiftUI Controls:** Added `BottleSettingsSheet` (Retina/DPI, sync primitive, virtual desktop, dependency verbs, ShaderVault purge), `MetalFX` spatial scale slider, and `Export .app` toolbar action in `NotOverApp`.
+- **Expanded M5 Hardware Smoke Suite (6/6 Passing):** Added `d3d9_smoke32.exe` (`i686` 32-bit `WoW64` DXVK -> KosmicKrisp) and `opengl_smoke.exe` (`x86_64` OpenGL WGL), plus diagnostic `d3d12_smoke.c` (`vkd3d-proton` probe documenting `KosmicKrisp` `VK_EXT_transform_feedback` requirement for Cycle 4).
+
 ## [0.1.0] - 2026-11-30
 
 ### Added

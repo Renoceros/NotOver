@@ -249,3 +249,8 @@ Following the `swift-architecture` MV + Actor-Service standard, `Package.swift` 
 - **Context:** Mixing MIT Swift code with statically linked LGPL/GPL C libraries complicates licensing and notarization.
 - **Decision:** License `NotOver` under MIT and interact with Engine Bundles exclusively via `posix_spawn` and JSON manifests (`contracts/engine-manifest.schema.json`).
 - **Consequences:** Crystal-clear license compliance and effortless third-party/community engine swapping.
+
+### ADR-007: Declarative `RegistrySynthesizer` & 32-Bit `WoW64` / OpenGL Validation Strategy (`Cycle 2`)
+- **Context:** Retina HiDPI scaling, DPI (`LogPixels`), and virtual desktop dimensions in Wine live inside `user.reg` (`HKCU\Software\Wine\Mac Driver`, `HKCU\Control Panel\Desktop`, `HKCU\Software\Wine\Explorer`), while 32-bit `i386` `WoW64` games require both `syswow64` DXVK staging (`x32`) and low-4GB address space reservation (`-Wl,-pagezero_size,0x4000`).
+- **Decision:** Synthesize deterministic `Windows Registry Editor Version 5.00` patches via `RegistrySynthesizer` (applied via `regedit /S`), stage `x32` DXVK DLLs into `syswow64` alongside `x64` into `system32`, and validate 32-bit `WoW64` Direct3D 9 (`d3d9_smoke32.exe`) and OpenGL (`opengl_smoke.exe`) via copyright-free `llvm-mingw` synthetic probes.
+- **Consequences:** Zero manual `winecfg` guesswork, pixel-accurate Retina cursor behavior, and automated regression coverage for 32-bit `i386` and OpenGL titles.
