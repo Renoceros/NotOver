@@ -67,6 +67,29 @@ Development follows a strict 6-cycle empirical escalation ladder:
 
 ---
 
+## Known Gaps, Caveats & Engineering Reality Check
+
+`NotOver` is an early-stage, zero-VM orchestrator. Unlike `Proton` (backed by Valve/CodeWeavers across thousands of title-specific hacks) or commercial wrappers, several subsystems are incomplete, untested on heavy commercial titles, or blocked by upstream macOS/driver limits:
+
+1. **DirectX 12 (`vkd3d-proton` + `KosmicKrisp`) is Currently Blocked:**
+   - Verified with `engine-recipes/probes/d3d12_smoke.c`: `vkd3d-proton 3.1` fails `D3D12CreateDevice` (`hr=0x80070057`) on `Gcenx/kosmickrisp-dxvk` (`f703efc`) because Mesa `KosmicKrisp` lacks `VK_EXT_transform_feedback` and `VK_EXT_dynamic_rendering_unused_attachments`. Wine's builtin `d3d12` also returns `hr=0x80004002`. **DX12 games will not run** until upstream `KosmicKrisp` supports those extensions.
+2. **Kernel Anti-Cheat, DRM & Live-Service Launchers:**
+   - **Kernel anti-cheat** (Vanguard, BattlEye, EasyAntiCheat kernel drivers, Ricochet, GameGuard) cannot run in user-space Wine/FEX-darwin and is blocked by default in `NotOverPE`.
+   - **Third-party launchers & WebView2/CEF** (EA App, Ubisoft Connect, Battle.net, Rockstar, Epic Online Services, MSAL/Xbox Live SSO) frequently break due to embedded Chromium rendering, Windows `Schannel`/root-CA mismatches, or undocumented NT syscalls.
+   - **Tamper-resistant DRM** (Denuvo, VMProtect, Themida) is untested and prone to `PAGE_GUARD` / timing-check failures under JIT translation.
+3. **Networking & `NotOverSteamShim` Completeness:**
+   - Standard Win32 TCP/UDP (`ws2_32.dll`) maps to Darwin sockets, but raw ICMP sockets, UPnP/NAT-PMP quirks, and `WinHTTP`/`Schannel` TLS edge cases can break multiplayer logins or patchers. Restricted networks blocking Steam CM ports (`27018`/`27019`) require `DepotDownloader` to fail over to `:443` WebSocket servers.
+   - `NotOverSteamShim` (`engine-recipes/steam-shim/notover_steam_shim.c` + `SteamShimBridge.swift`) is currently a **minimal `AF_UNIX` IPC scaffold** (`SteamAPI_Init`, `SteamAPI_Shutdown`, `SteamAPI_RestartAppIfNecessary`, session ping). It does **not** yet bridge Steam Cloud saves, `ISteamNetworkingSockets` P2P/SDR, Friends lobbies, Workshop, or Achievements to native `Steam.app`.
+4. **16 KB Darwin Page Size & 32-Bit (`WoW64`) Edge Cases:**
+   - Apple Silicon enforces 16 KB hardware pages while x86 Windows software assumes 4 KB page granularity. Wine + `FEX-darwin` emulate 4 KB semantics, which passes synthetic probes and `Papers, Please` (`x86_64`), but custom allocators, older 32-bit JIT engines, or `VirtualProtect` guard-page tricks can still hit `STATUS_ACCESS_VIOLATION`.
+5. **Media Codecs (`mfplat`), Audio & Multi-Controller Hardware:**
+   - Bundled `GStreamer.framework` (`winegstreamer.so`) passes synthetic `MFStartup` + `MFCreateMediaType` checks, but real-game cutscenes (WMV/VC-1, `IMFSourceReader` frame-sync quirks) and 4-player physical gamepad hot-plug/rumble (`XInputSetState` / `DInput8` force feedback) have not yet been stress-tested on commercial 3D titles like `Overcooked! 2`.
+6. **Hosted Engine Binaries & Gatekeeper Signing:**
+   - `EngineCatalogDownloader` (`TASK-402`) is implemented and unit-tested, but **no prebuilt `.tar.zst` Engine Bundles are hosted on GitHub Releases yet** — building/assembling `wine-11.21-osx64-r1` locally via `engine-recipes/assemble-engine-bundle.sh` is still required.
+   - `scripts/bundle-app.sh` uses ad-hoc Hardened Runtime signing (`codesign --sign -`), so `.dmg` builds distributed to other Macs will trigger macOS Gatekeeper warnings without Developer ID signing and notarization.
+
+---
+
 ## License
 
 `NotOver` host source code, schemas, and documentation are licensed under the **MIT License** ([LICENSE](./LICENSE)). External runtime Engine Bundles aggregate OSI-approved open-source projects (`Wine`, `FEX`, `Mesa/KosmicKrisp`, `DXMT`, `DXVK`, `vkd3d-proton`) under their respective upstream licenses (`MIT`, `LGPL-2.1+`, `zlib`).
