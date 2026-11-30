@@ -1,0 +1,29 @@
+flowchart TD
+  EXE["Windows Game Executable (.exe / .dll)"]
+  PE["NotOverPE Static Inspector (COFF + OptionalHeader + .idata)"]
+  EXE --> PE
+
+  subgraph PROC["Single Native macOS 27 arm64 Host Process (wine + Hardened Runtime JIT)"]
+    direction TB
+    X64["64-bit x86_64 PE Code"] --> FEX64["FEX-darwin xtajit64.dll (16KB-Aligned JIT + TSO)"]
+    X86["32-bit i386 PE Code (Low-4GB Reserved)"] --> FEX32["FEX-darwin xtajit.dll (WoW64 Thunk)"]
+    FEX64 --> EC["ARM64EC Native Exit Thunk"]
+    FEX32 --> EC
+
+    EC -->|"d3d10 / d3d11"| DXMT["DXMT (arm64ec d3d11.dll + winemetal.so)"]
+    EC -->|"d3d8 / d3d9 (Pico Park)"| DX9["DXVK (arm64ec d3d9.dll) or D9MT"]
+    EC -->|"d3d12 (HITMAN 3)"| VKD["vkd3d-proton (arm64ec d3d12.dll)"]
+    EC -->|"vulkan-1 / Zink OpenGL"| WV["winevulkan.so (macOS arm64)"]
+    EC -->|"Win32 OS / Audio / Input"| UNIX["ntdll.so + winemac.so + winecoreaudio.so + winehid.so"]
+
+    DX9 --> WV
+    VKD --> WV
+    WV --> KK["Mesa KosmicKrisp ICD (Vulkan 1.4 Conformant)"]
+  end
+
+  PE -->|"Auto-Selects Optimal Route"| PROC
+  DXMT -->|"1-Hop Direct"| MTL["Apple Metal 4 + MetalFX (M5 GPU)"]
+  KK -->|"NIR to MSL"| MTL
+  UNIX --> HOST["macOS CoreAudio + IOHIDManager / GCController + Scoped APFS"]
+  SV["Global Content-Addressed ShaderVault"] <--> DXMT
+  SV <--> KK

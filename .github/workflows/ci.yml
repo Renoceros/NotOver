@@ -1,0 +1,80 @@
+name: NotOver CI Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-contracts-and-docs:
+    name: "Gate 1: Contracts, Plists & Zero-Emoji Invariant"
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate JSON Schema syntax
+        run: |
+          for schema in contracts/*.schema.json; do
+            echo "[CHECK] $schema"
+            python3 -m json.tool "$schema" > /dev/null
+          done
+
+      - name: Validate Mach-O Entitlements Plist
+        run: plutil -lint contracts/entitlements.RuntimeHost.plist
+
+      - name: Enforce Zero-Emoji Invariant across tracked text files
+        run: |
+          python3 - <<'PY'
+          import pathlib, subprocess, sys
+
+          files = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          binary_exts = {".png", ".icns", ".exe", ".dll", ".pdf", ".woff2"}
+          violations = []
+          for rel in files:
+              p = pathlib.Path(rel)
+              if p.suffix.lower() in binary_exts or not p.exists():
+                  continue
+              try:
+                  text = p.read_text(encoding="utf-8")
+              except UnicodeDecodeError:
+                  continue
+              for idx, line in enumerate(text.splitlines(), 1):
+                  for ch in line:
+                      cp = ord(ch)
+                      if (0x1F300 <= cp <= 0x1FAFF) or (0x2600 <= cp <= 0x27BF):
+                          violations.append(f"{rel}:{idx}: U+{cp:04X}")
+                          break
+          if violations:
+              print("[FAIL] Emoji characters detected:")
+              print("\n".join(violations[:50]))
+              sys.exit(1)
+          print("[PASS] Zero-emoji invariant verified across all tracked files.")
+          PY
+
+  swift-build-and-test:
+    name: "Gates 2-4: Swift 6 Build, Unit Suite & Release Binary"
+    runs-on: macos-latest
+    needs: verify-contracts-and-docs
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Print Toolchain Diagnostics
+        run: |
+          sw_vers
+          uname -m
+          swift --version
+
+      - name: Run Swift Package Gates (if Package.swift present)
+        run: |
+          if [ -f Package.swift ]; then
+            swift build --configuration debug
+            swift test --parallel
+            swift build --configuration release
+          else
+            echo "[SKIP] Package.swift scheduled for Cycle 1 (TASK-101)."
+          fi

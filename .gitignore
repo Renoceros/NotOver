@@ -1,0 +1,43 @@
+# macOS System Files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Local Scratch & Session Helpers (never committed)
+temp/
+scratch/
+*.local
+*.local.json
+
+# Swift Package Manager & Xcode Build Artifacts
+.build/
+.swiftpm/
+Packages/
+DerivedData/
+build/
+*.xcodeproj/project.xcworkspace/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+xcuserdata/
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.app
+
+# Runtime Engine Bundles, Test Prefixes & Shader Caches
+Engines/
+Bottles/
+ShaderVault/
+Logs/
+*.tar.zst
+*.tar.xz
+*.dmg
+*.pkg
+
+# Tooling & Coverage
+*.profraw
+*.profdata
+coverage/
+.venv/
+__pycache__/

@@ -1,0 +1,176 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://notover.dev/contracts/game-profile.schema.json",
+  "title": "NotOver Game Profile & Telemetry Contract",
+  "description": "Defines static PE inspection metadata, deterministic graphics routing, Steam shim rules, and validation telemetry for a target Windows executable.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "gameId",
+    "title",
+    "bottleId",
+    "executablePath",
+    "peMetadata",
+    "graphicsRoute",
+    "steamIntegration",
+    "ladderRung"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "gameId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 140
+    },
+    "bottleId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "executablePath": {
+      "type": "string",
+      "description": "Absolute host path or bottle-relative Windows path to the primary .exe."
+    },
+    "workingDirectory": {
+      "type": "string"
+    },
+    "launchArguments": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": []
+    },
+    "ladderRung": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 5,
+      "description": "Validation Escalation Ladder Rung (0=Synthetic Smoke, 1=MMMVP Pico Park D3D9, 2=2D/WoW64 Indie, 3=Unity/D3D11 DXMT, 4=AAA D3D12 KosmicKrisp, 5=Native Steam Play)."
+    },
+    "peMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["machine", "is64Bit", "subsystem", "sectionAlignmentBytes", "importedGraphicsApis", "detectedRuntimeTags"],
+      "properties": {
+        "machine": {
+          "type": "string",
+          "enum": ["x86_64", "i386", "arm64", "arm64ec"]
+        },
+        "is64Bit": { "type": "boolean" },
+        "subsystem": {
+          "type": "string",
+          "enum": ["windows_gui", "windows_cui", "other"]
+        },
+        "sectionAlignmentBytes": {
+          "type": "integer",
+          "description": "Parsed from OptionalHeader.SectionAlignment (typically 4096 on x86/x64 PE)."
+        },
+        "importedGraphicsApis": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["d3d8", "d3d9", "d3d10", "d3d11", "d3d12", "dxgi", "vulkan", "opengl", "gdi_only"]
+          },
+          "uniqueItems": true
+        },
+        "detectedRuntimeTags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "steamworks_32",
+              "steamworks_64",
+              "unity_mono",
+              "unity_il2cpp",
+              "unreal_engine",
+              "gamemaker",
+              "custom_native",
+              "xinput",
+              "dinput8",
+              "mfplat_video",
+              "kernel_anticheat_unsupported"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "graphicsRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["selectionMode", "backend", "vulkanIcd", "metalHudEnabled", "metalFxSpatialScale"],
+      "properties": {
+        "selectionMode": {
+          "type": "string",
+          "enum": ["auto_from_pe", "manual_override"],
+          "default": "auto_from_pe"
+        },
+        "backend": {
+          "type": "string",
+          "enum": [
+            "dxmt_d3d11",
+            "dxvk_d3d9",
+            "d9mt_d3d9",
+            "vkd3d_proton_d3d12",
+            "winevulkan_passthrough",
+            "zink_opengl",
+            "wined3d_vulkan",
+            "gdi_software"
+          ]
+        },
+        "vulkanIcd": {
+          "type": "string",
+          "enum": ["kosmickrisp", "moltenvk_fallback", "none"],
+          "default": "kosmickrisp"
+        },
+        "metalHudEnabled": { "type": "boolean", "default": false },
+        "metalFxSpatialScale": {
+          "type": "number",
+          "minimum": 1.0,
+          "maximum": 3.0,
+          "default": 1.0
+        }
+      }
+    },
+    "steamIntegration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["none", "appid_file_only", "native_macos_steam_shim"],
+          "default": "none"
+        },
+        "steamAppId": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "environmentOverrides": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "latestBenchmark": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "recordedAtUtc": { "type": "string", "format": "date-time" },
+        "coldLaunchMs": { "type": "integer", "minimum": 0 },
+        "steadyStateFps": { "type": "number", "minimum": 0 },
+        "peakRssMb": { "type": "number", "minimum": 0 },
+        "cleanShutdownVerified": { "type": "boolean" },
+        "status": {
+          "type": "string",
+          "enum": ["untested", "crashes", "boots_menu", "playable_minor_issues", "verified_gold"]
+        }
+      }
+    }
+  }
+}

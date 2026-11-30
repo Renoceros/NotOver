@@ -1,0 +1,27 @@
+flowchart TD
+  APP["NotOverApp (SwiftUI macOS 27 — @MainActor @Observable MV)"]
+  CLI["notover (Headless CLI Companion — Deterministic Automation)"]
+
+  BRIDGES["NotOverBridges (Steam VDF Parser, compatibilitytools.d, NotOverSteamShim)"]
+  RUNTIME["NotOverRuntime (WineProcessSupervisor Actor, posix_spawn PGID, Mach RSS, Reaper)"]
+  CORE["NotOverCore (EngineRegistryActor, BottleCloneService, GraphicsRouter, ShaderVault)"]
+  PE["NotOverPE (Zero-Dependency PE32 / PE32+ / ARM64EC Binary Inspector)"]
+  MODELS["NotOverModels (Sendable Codable DTOs — Validated Against contracts/*.schema.json)"]
+
+  APP --> BRIDGES
+  APP --> RUNTIME
+  APP --> CORE
+  CLI --> BRIDGES
+  CLI --> RUNTIME
+  CLI --> CORE
+
+  BRIDGES --> RUNTIME
+  BRIDGES --> CORE
+  RUNTIME --> CORE
+  CORE --> PE
+  CORE --> MODELS
+  PE --> MODELS
+
+  DISK["APFS clonefile(2) Bottles + External FOSS Engine Bundles (LGPL Boundary)"]
+  RUNTIME --> DISK
+  CORE --> DISK

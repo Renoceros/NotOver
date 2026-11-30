@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Required for MAP_JIT executable code caches on Apple Silicon -->
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <!-- Required for FEX-darwin / Wine PE dynamic thunks and non-MAP_JIT code pages -->
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+  <!-- Required so host runner can dlopen user-installed FOSS Engine Bundles (KosmicKrisp, DXMT, Wine Unix .so) -->
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+  <!-- Optional audio input passthrough for multiplayer voice chat via CoreAudio -->
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
+</dict>
+</plist>

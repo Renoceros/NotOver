@@ -1,0 +1,27 @@
+sequenceDiagram
+  autonumber
+  actor User as User or Steam.app
+  participant UI as NotOverApp / CLI
+  participant PE as NotOverPE
+  participant Core as NotOverCore (Clone + Router)
+  participant Sup as WineProcessSupervisor (Actor)
+  participant Wine as Native arm64 wine + FEX-darwin
+  participant GPU as DXMT / KosmicKrisp -> Metal 4
+
+  User->>UI: Launch Game (e.g., pico_park.exe)
+  UI->>PE: Inspect PE Headers & .idata Imports (< 2ms)
+  PE-->>UI: PEMetadata (x86_64, d3d9.dll, steam_api64.dll, xinput)
+  UI->>Core: Prepare Bottle & Synthesize LaunchPlan
+  Core->>Core: APFS clonefile(2) from Golden Prefix (< 15ms, 0 MB delta)
+  Core->>Core: Bind Global ShaderVault + Scoped Drive Letters (No Z: root)
+  Core-->>UI: Deterministic LaunchPlan (DXVK arm64ec + KosmicKrisp + msync)
+  UI->>Sup: Execute LaunchPlan
+  Sup->>Sup: Verify Engine SHA-256 & Mach-O JIT Entitlements
+  Sup->>Wine: posix_spawn (Isolated PGID, Clean Env, Non-Blocking Log Pipes)
+  Wine->>GPU: FEX-darwin JIT -> ARM64EC Thunk -> Metal 4 Command Queues
+  loop Every 1.0s While Running
+    Sup->>Wine: Sample proc_pid_rusage (RSS Footprint & CPU)
+  end
+  Wine-->>Sup: Process Exit
+  Sup->>Wine: Run wineserver -k & Reap Stray PGID Processes (<= 3.0s)
+  Sup-->>UI: Persist Telemetry Benchmark & Flush Session Log

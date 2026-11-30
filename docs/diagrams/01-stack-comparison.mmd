@@ -1,0 +1,23 @@
+flowchart TB
+  subgraph VM["Bloated Linux VM Stack (fxgl/steamac — ~21 GB Disk + 2 Kernels)"]
+    direction TB
+    V1["Windows Game PE (x86_64)"] --> V2["FEX-Emu inside Guest Linux"]
+    V2 --> V3["Proton 11 + Guest Linux Kernel (libkrun / Hypervisor.framework)"]
+    V3 --> V4["Virtio-GPU Venus Serialization (Cross-VM Ring Buffer IPC)"]
+    V4 --> V5["Host virglrenderer + KosmicKrisp -> Apple Metal"]
+  end
+
+  subgraph LEGACY["Legacy Wrapper Stack (Whisky / GPTK — Proprietary + Rosetta EOL)"]
+    direction TB
+    L1["Windows Game PE (x86_64)"] --> L2["x86_64 Wine + Closed-Source Apple D3DMetal"]
+    L2 --> L3["Closed-Source Rosetta 2 Translates Entire Process (EOL after macOS 27)"]
+    L3 --> L4["Apple Metal Framework"]
+  end
+
+  subgraph NOTOVER["NotOver Stack (Zero-VM, 100% FOSS, Single Darwin arm64 Process)"]
+    direction TB
+    N1["Unmodified Windows Game PE (x86_64 / i386)"] --> N2["In-Process FEX-darwin JIT (xtajit64.dll / xtajit.dll)"]
+    N2 --> N3["ARM64EC Thunk Boundary (Nanosecond Same-Process Transition)"]
+    N3 --> N4["1-Hop DXMT (D3D10/11) OR ARM64EC DXVK / vkd3d-proton -> KosmicKrisp (Vulkan 1.4)"]
+    N4 --> N5["Native Apple Metal 4 + CoreAudio + GameController + APFS (Zero IPC)"]
+  end

@@ -1,0 +1,19 @@
+* text=auto eol=lf
+*.sh text eol=lf
+*.swift text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.plist text eol=lf
+
+# Windows batch / reg fixtures if added in test suites
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.reg text eol=crlf
+
+# Binary test fixtures & vector assets
+*.exe binary
+*.dll binary
+*.png binary
+*.icns binary

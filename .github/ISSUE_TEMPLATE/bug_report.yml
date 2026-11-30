@@ -1,0 +1,57 @@
+name: Runtime or App Defect Report
+description: Report a deterministic crash, translation defect, process leak, or UI bug in NotOver.
+title: "[BUG] "
+labels: ["type:bug", "status:triage"]
+body:
+  - type: input
+    id: notover_version
+    attributes:
+      label: NotOver Version & Commit
+      placeholder: "v0.1.0 (commit abc1234)"
+    validations:
+      required: true
+  - type: input
+    id: engine_bundle
+    attributes:
+      label: Engine Bundle ID
+      placeholder: "wine-11.2-arm64ec-fex-2611"
+    validations:
+      required: true
+  - type: dropdown
+    id: graphics_route
+    attributes:
+      label: Active Graphics Route
+      options:
+        - dxvk_d3d9 -> KosmicKrisp (Vulkan 1.4 -> Metal 4)
+        - d9mt_d3d9 -> Metal 4
+        - dxmt_d3d11 -> Metal 4
+        - vkd3d_proton_d3d12 -> KosmicKrisp (Vulkan 1.4 -> Metal 4)
+        - winevulkan_passthrough -> KosmicKrisp
+        - wined3d_vulkan -> KosmicKrisp
+        - N/A (Host App / CLI Bug)
+    validations:
+      required: true
+  - type: input
+    id: host_env
+    attributes:
+      label: macOS Build & Apple Silicon SoC
+      placeholder: "macOS 27.0.1 (26A434) — Apple M5"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal Reproduction Steps
+      placeholder: |
+        1. Run `notover inspect <path-to-exe>`
+        2. Launch via `notover run <game-id> --trace`
+        3. Observe fault at ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Wine / FEX / Metal / Crash Log Excerpt
+      render: text
+    validations:
+      required: true

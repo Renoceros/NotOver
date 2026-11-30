@@ -1,0 +1,22 @@
+flowchart LR
+  subgraph SDLC["6-Stage Closed-Loop SDLC (Repeated Every Cycle)"]
+    direction TB
+    S1["1. Rung Scope & ADR"] --> S2["2. Schema & Failing Unit Tests"]
+    S2 --> S3["3. Headless notover-cli Slice"]
+    S3 --> S4["4. M5 Hardware Rung Gate"]
+    S4 --> S5["5. Thin SwiftUI MV Binding"]
+    S5 --> S6["6. 4-Tier CI & Tagged Release"]
+  end
+
+  subgraph LADDER["Progressive 6-Rung Game Escalation Ladder"]
+    direction TB
+    R0["Cycle 0 / Rung 0: Synthetic PE32/64 + vkcube + Triangle Probes"]
+    R1["Cycle 1 / Rung 1 (MMMVP): PICO PARK Classic (x86_64 D3D9, <=2s Launch, 60 FPS)"]
+    R2["Cycle 2 / Rung 2: 2D & 32-bit WoW64 Indie (Papers Please, shapez.io)"]
+    R3["Cycle 3 / Rung 3: Unity & 3D D3D11 via 1-Hop DXMT (Overcooked 2, Bloons TD 6, House Flipper)"]
+    R4["Cycle 4 / Rung 4: Modern AAA D3D12 via vkd3d-proton + KosmicKrisp (HITMAN 3)"]
+    R5["Cycle 5 / Rung 5: Zero-Bloat Native macOS Steam Play Shim + v1.0.0 Release"]
+    R0 --> R1 --> R2 --> R3 --> R4 --> R5
+  end
+
+  SDLC ==> LADDER

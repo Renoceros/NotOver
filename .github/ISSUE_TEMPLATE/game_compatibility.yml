@@ -1,0 +1,51 @@
+name: Game Escalation Ladder Compatibility Report
+description: Record empirical test telemetry for a Windows title on the NotOver Zero-VM stack.
+title: "[COMPAT] "
+labels: ["type:compatibility"]
+body:
+  - type: input
+    id: game_title
+    attributes:
+      label: Game Title & Storefront / AppID
+      placeholder: "PICO PARK: Classic Edition (Steam AppID 461040)"
+    validations:
+      required: true
+  - type: dropdown
+    id: ladder_rung
+    attributes:
+      label: Escalation Ladder Rung
+      options:
+        - "Rung 0 — Synthetic CI Micro-Benchmark"
+        - "Rung 1 — MMMVP Ultra-Light 2D D3D9 (Pico Park Classic)"
+        - "Rung 2 — 2D / WoW64 Indie Catalogue"
+        - "Rung 3 — Unity / Mid-Weight 3D D3D10/D3D11 (DXMT)"
+        - "Rung 4 — Modern AAA D3D12 (vkd3d-proton + KosmicKrisp)"
+        - "Rung 5 — Native Steam Play Shim End-to-End"
+    validations:
+      required: true
+  - type: dropdown
+    id: status
+    attributes:
+      label: Compatibility Verdict
+      options:
+        - "verified_gold (60+ FPS, clean audio/input, clean exit)"
+        - "playable_minor_issues (minor shader stutter or workaround needed)"
+        - "boots_menu (reaches menu, fails in-game)"
+        - "crashes (faults on startup)"
+    validations:
+      required: true
+  - type: textarea
+    id: pe_and_telemetry
+    attributes:
+      label: PE Inspection & Telemetry Metrics
+      value: |
+        - PE Architecture: x86_64 | i386
+        - Imported Graphics DLLs:
+        - Engine Bundle ID:
+        - Graphics Route:
+        - Cold Launch Time (ms):
+        - Steady-State FPS:
+        - Peak Host RSS (MB):
+        - Clean Shutdown (0 stray processes): true | false
+    validations:
+      required: true

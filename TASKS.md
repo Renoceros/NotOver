@@ -1,0 +1,96 @@
+# NotOver Master SDLC Task Backlog (`Cycle 0` – `Cycle 5`)
+
+All engineering work in **NotOver** is decomposed into atomic, dependency-linked tasks mapped to the **6-Stage SDLC Protocol** defined in [documentation/GIT_AND_SDLC.md](./documentation/GIT_AND_SDLC.md).
+
+- **Status Legend:** `[DONE]` Completed | `[READY]` Unblocked & ready to start | `[PENDING]` Waiting on upstream dependency
+
+---
+
+## Foundation — Architecture, Contracts & Governance (`Pre-Cycle 0`)
+
+| ID | Stage | Scope | Status | Task Description & Acceptance Criteria | Depends On |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-001` | Stage 1 | `repo` | `[DONE]` | Initialize Git `main` trunk, `.gitignore` (`temp/` excluded), `.gitattributes`, `.editorconfig`, MIT `LICENSE`, and `.agent/rules/repository-invariants.md`. | — |
+| `TASK-002` | Stage 2 | `schema` | `[DONE]` | Author JSON Schema (2020-12) contracts (`engine-manifest`, `bottle-config`, `game-profile`) and Mach-O JIT entitlements (`entitlements.RuntimeHost.plist`). | `TASK-001` |
+| `TASK-003` | Stage 1 | `docs` | `[DONE]` | Author `PRD.md`, `TECH_DOCS.md` (with ADRs `001`–`006`), `ENGINE_BUILD_SPEC.md`, `GIT_AND_SDLC.md`, SVG diagrams (`docs/resources/`), `ARCHITECTURE.md`, and `README.md`. | `TASK-002` |
+| `TASK-004` | Stage 6 | `ci` | `[DONE]` | Configure `.github/workflows/ci.yml` (Gate 1–4 pipeline), PR contract template, and structured bug/compatibility issue forms. | `TASK-002` |
+
+---
+
+## Cycle 0 (`v0.0.1`) — FOSS Toolchain & Engine Proof-of-Life (`Rung 0`)
+
+| ID | Stage | Scope | Status | Task Description & Acceptance Criteria | Depends On |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-010` | Stage 2 | `ci` | `[READY]` | Create `scripts/verify.sh` local verification runner enforcing JSON Schema validation, `plutil -lint`, zero-emoji scan, and Swift build/test hooks. | `TASK-004` |
+| `TASK-011` | Stage 3 | `recipe` | `[READY]` | Write `engine-recipes/bootstrap-toolchains.sh` to audit/install Homebrew build deps (`meson`, `cmake`, `ninja`, `llvm`, `spirv-tools`) and pinned `llvm-mingw` (`arm64ec` + `i686` + `x86_64`). | `TASK-003` |
+| `TASK-012` | Stage 2 | `recipe` | `[PENDING]` | Author & compile tiny open-source C synthetic probes (`pe_exit64.exe`, `pe_exit32.exe`, `d3d9_smoke.exe`, `d3d11_smoke.exe`) via `llvm-mingw` for copyright-free CI/CLI smoke tests. | `TASK-011` |
+| `TASK-013` | Stage 3 | `recipe` | `[PENDING]` | Write `engine-recipes/build-kosmickrisp.sh` to compile Mesa `kosmickrisp` (`libvulkan_kosmickrisp.dylib` + relative ICD JSON) against macOS 27 Metal 4 SDK. | `TASK-011` |
+| `TASK-014` | Stage 3 | `recipe` | `[PENDING]` | Write `engine-recipes/assemble-engine-bundle.sh` integrating `Wine 11 ARM64EC` (`-Wl,-pagezero_size,0x4000`), `FEX-darwin` (`xtajit64.dll` / `xtajit.dll`), `KosmicKrisp`, `DXVK (arm64ec)`, and `DXMT (arm64ec)`. | `TASK-013` |
+| `TASK-015` | Stage 3 | `recipe` | `[PENDING]` | Implement Hardened Runtime `codesign` pass (`entitlements.RuntimeHost.plist`), Golden Template Prefix generation (`Z:\` stripped), SHA-256 sealing, and `manifest.json` emission. | `TASK-014` |
+| `TASK-016` | Stage 4 | `recipe` | `[PENDING]` | **[GATE: Rung 0]** Execute `pe_exit64.exe`, `pe_exit32.exe`, `vkcube.exe`, and `d3d9_smoke.exe` on Apple M5; verify exit `0`, Metal 4 presentation, and `0` stray `wineserver` processes; tag `v0.0.1`. | `TASK-012`, `TASK-015` |
+
+---
+
+## Cycle 1 (`v0.1.0`) — MMMVP: `PICO PARK: Classic Edition` (`Rung 1`)
+
+| ID | Stage | Scope | Status | Task Description & Acceptance Criteria | Depends On |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-101` | Stage 2 | `models` | `[READY]` | Scaffold `Package.swift` (`swift-tools-version: 6.2`, Swift 6 strict concurrency) and implement `NotOverModels` DTOs with 100% JSON Schema round-trip unit tests. | `TASK-002` |
+| `TASK-102` | Stage 2 | `pe` | `[PENDING]` | Implement `NotOverPE` (`PEBinaryInspector`): DOS/COFF/OptionalHeader parser, RVA-to-section mapper, `.idata` & delay-load DLL extractor, and runtime tag detector (`steamworks`, `unity`, `xinput`) + unit/fuzz tests. | `TASK-101` |
+| `TASK-103` | Stage 3 | `core` | `[PENDING]` | Implement `EngineRegistryActor` in `NotOverCore`: discover installed Engine Bundles, verify SHA-256 & required Mach-O JIT entitlements, and expose active engines. | `TASK-101` |
+| `TASK-104` | Stage 3 | `core` | `[PENDING]` | Implement `BottleCloneService` using Darwin `clonefile(2)` (`< 50 ms`, `~0 MB` initial APFS delta), scoped `dosdevices/` drive links (`Z:\` omitted, `G:\` mapped to game dir), and path-containment checks + unit tests. | `TASK-103` |
+| `TASK-105` | Stage 3 | `core` | `[PENDING]` | Implement `GraphicsRouter` & `EnvironmentSynthesizer` pure functions (`PEMetadata` -> `DXVK+KosmicKrisp` / `DXMT` / `vkd3d-proton`, `WINEMSYNC=1`, `steam_appid.txt` writer) with 100% decision-table unit coverage. | `TASK-102`, `TASK-104` |
+| `TASK-106` | Stage 3 | `runtime` | `[PENDING]` | Implement `WineProcessSupervisor` actor (`posix_spawn` with `POSIX_SPAWN_SETPGROUP`, sanitized env, non-blocking `LogRingBuffer`, `proc_pid_rusage` RSS sampler, bounded `wineserver -k` + PGID reaper) + lifecycle tests. | `TASK-105` |
+| `TASK-107` | Stage 3 | `cli` | `[PENDING]` | Build `notover` CLI (`doctor`, `inspect`, `engine list`, `bottle create`, `game add`, `run`, `reap`) wired to `NotOverCore` and `NotOverRuntime`. | `TASK-106` |
+| `TASK-108` | Stage 4 | `runtime` | `[PENDING]` | **[GATE: Rung 1 CLI]** Acquire/stage `PICO PARK: Classic Edition` (`pico_park.exe`, AppID `461040`), inspect via `notover inspect`, and tune D3D9 + CoreAudio + multi-gamepad HID until `<= 2.0 s` launch, `60 FPS`, `<= 350 MB` RSS, and `0` orphan processes pass. | `TASK-016`, `TASK-107` |
+| `TASK-109` | Stage 5 | `ui` | `[PENDING]` | Implement `NotOverApp` SwiftUI macOS 27 MV shell (`AppStore` `@MainActor @Observable`, `LibraryView`, `AddGameSheet` with instant PE preview, `GameDetailView`, Metal HUD switch, `LiveConsoleDrawer`). | `TASK-108` |
+| `TASK-110` | Stage 6 | `repo` | `[PENDING]` | Add `scripts/bundle-app.sh` (`.app` packaging + ad-hoc signing), verify GUI launch of `PICO PARK: Classic Edition`, run `scripts/verify.sh`, update `CHANGELOG.md`, and tag `v0.1.0`. | `TASK-010`, `TASK-109` |
+
+---
+
+## Cycle 2 (`v0.2.0`) — 32-Bit `WoW64`, OpenGL `Zink`, & Retina Polish (`Rung 2`)
+
+| ID | Stage | Scope | Status | Task Description & Acceptance Criteria | Depends On |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-201` | Stage 1 | `docs` | `[PENDING]` | Record ADR & test specification for 32-bit `i386` `WoW64` low-4GB reservation, Mesa `Zink` OpenGL-on-Vulkan, and Retina DPI registry synthesis. | `TASK-110` |
+| `TASK-202` | Stage 3 | `recipe` | `[PENDING]` | Build Mesa `Zink` (`opengl32.dll` / Unix bridge -> `KosmicKrisp`) and `i686-w64-mingw32` 32-bit `DXVK` DLLs into Engine Bundle `r2`. | `TASK-201` |
+| `TASK-203` | Stage 3 | `core` | `[PENDING]` | Implement `RegistrySynthesizer` for `winemac.drv` Retina Mode, custom DPI (`96`–`384`), and optional virtual desktop bounds inside `BottleCloneService`. | `TASK-201` |
+| `TASK-204` | Stage 3 | `core` | `[PENDING]` | Implement native `DependencyVerbInstaller` (`vcrun2022`, `corefonts`, `xact`) with SHA-256 local download caching (`~/Library/Caches/NotOver/Verbs`). | `TASK-203` |
+| `TASK-205` | Stage 4 | `runtime` | `[PENDING]` | **[GATE: Rung 2]** Validate Windows builds of **`Papers, Please`** and **`shapez.io`** on M5 (`60+ FPS`, sharp Retina rendering, accurate cursor coordinates, clean save persistence). | `TASK-202`, `TASK-204` |
+| `TASK-206` | Stage 5 | `ui` | `[PENDING]` | Add `BottleSettingsSheet` (DPI slider, Retina toggle, Dependency Verb manager) to `NotOverApp` and release `v0.2.0`. | `TASK-205` |
+
+---
+
+## Cycle 3 (`v0.3.0`) — 1-Hop `DXMT` DirectX 11, Shader Vault & Unity (`Rung 3`)
+
+| ID | Stage | Scope | Status | Task Description & Acceptance Criteria | Depends On |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-301` | Stage 2 | `core` | `[PENDING]` | Implement `ShaderVaultManager` binding content-addressed `DXMT`, `KosmicKrisp`, `DXVK`, and `vkd3d-proton` cache directories across bottle lifecycles + unit tests. | `TASK-206` |
+| `TASK-302` | Stage 3 | `core` | `[PENDING]` | Wire full **1-Hop `DXMT` (`dxmt_d3d11`)** routing + `MetalFX` spatial scale controls (`DXMT_METALFX_SPATIAL_SCALE`) and multi-DLL companion scanner (`UnityPlayer.dll` / `GameAssembly.dll`) in `NotOverPE` & `GraphicsRouter`. | `TASK-301` |
+| `TASK-303` | Stage 3 | `recipe` | `[PENDING]` | Enable GStreamer `mfplat` media foundation codecs in Engine Bundle `r3` and stress-test `FEX-darwin` APC/signal masks under multithreaded Unity Boehm GC & `IL2CPP`. | `TASK-302` |
+| `TASK-304` | Stage 4 | `runtime` | `[PENDING]` | **[GATE: Rung 3]** Validate **`Overcooked! 2`** (4-gamepad co-op), **`Bloons TD 6`**, **`Oxygen Not Included`**, and **`House Flipper`** (`60–120 FPS` via 1-hop DXMT, `0` GC hangs). | `TASK-303` |
+| `TASK-305` | Stage 5 | `ui` | `[PENDING]` | Expose `DXMT` / `MetalFX` controls, Shader Vault size/purge inspector, and per-game telemetry sparklines in `NotOverApp`; tag `v0.3.0`. | `TASK-304` |
+
+---
+
+## Cycle 4 (`v0.4.0`) — Modern AAA DirectX 12 on Metal 4 (`Rung 4`)
+
+| ID | Stage | Scope | Status | Task Description & Acceptance Criteria | Depends On |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-401` | Stage 3 | `recipe` | `[PENDING]` | Compile `vkd3d-proton` (`arm64ec-w64-mingw32` `d3d12.dll`, `d3d12core.dll`) into Engine Bundle `r4` paired with latest Mesa `KosmicKrisp` Vulkan 1.4 Metal 4 residency-set optimizations. | `TASK-305` |
+| `TASK-402` | Stage 3 | `core` | `[PENDING]` | Implement `EngineCatalogDownloader` (async HTTPS fetch of checksummed FOSS Engine `.tar.zst` bundles + signature check + 1-click per-bottle engine upgrade/rollback). | `TASK-401` |
+| `TASK-403` | Stage 4 | `runtime` | `[PENDING]` | **[GATE: Rung 4]** Validate **`HITMAN 3` (World of Assassination)** via `vkd3d-proton -> KosmicKrisp -> Metal 4`; benchmark 1% low FPS, unified memory RSS, and repeat-launch `ShaderVault` stutter elimination. | `TASK-401`, `TASK-402` |
+| `TASK-404` | Stage 5 | `ui` | `[PENDING]` | Build `EngineCatalogView` (download, verify, A/B switch engines per bottle) in `NotOverApp` and release `v0.4.0`. | `TASK-403` |
+
+---
+
+## Cycle 5 (`v1.0.0`) — Native Steam Play Shim & Public FOSS Release (`Rung 5`)
+
+| ID | Stage | Scope | Status | Task Description & Acceptance Criteria | Depends On |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-501` | Stage 2 | `bridges` | `[PENDING]` | Implement `SteamVDFParser` (`appmanifest_*.acf`, `libraryfolders.vdf`, `compatibilitytool.vdf`) with deterministic unit tests against real Steam library fixtures. | `TASK-404` |
+| `TASK-502` | Stage 3 | `bridges` | `[PENDING]` | Build open-source **`NotOverSteamShim`** + `lsteamclient` (`arm64ec` PE <-> `arm64` Mach-O Unix IPC bridge to running native macOS `Steam.app`, `0 MB` Windows `steamwebhelper.exe` overhead). | `TASK-501` |
+| `TASK-503` | Stage 3 | `bridges` | `[PENDING]` | Implement `CompatibilityToolInstaller` registering `NotOver` inside `~/Library/Application Support/Steam/compatibilitytools.d/NotOver/` and optional `legendary` / `gogdl` adapters. | `TASK-502` |
+| `TASK-504` | Stage 3 | `core` | `[PENDING]` | Implement `.app` Spotlight/Dock trampoline bundle generator (`~/Applications/NotOver Games/<Title>.app`). | `TASK-503` |
+| `TASK-505` | Stage 4 | `bridges` | `[PENDING]` | **[GATE: Rung 5]** Launch Rung 1–4 games directly from native macOS `Steam.app` Play button; verify Steam Cloud saves, Achievements, Friends lobbies, and `0` orphan processes. | `TASK-503` |
+| `TASK-506` | Stage 6 | `repo` | `[PENDING]` | Author `THIRD_PARTY_NOTICES.md`, zero-dependency static landing site (`docs/index.html`), automated `.dmg` release workflow, and publish **`NotOver v1.0.0`**. | `TASK-504`, `TASK-505` |

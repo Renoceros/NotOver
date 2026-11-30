@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://notover.dev/contracts/engine-manifest.schema.json",
+  "title": "NotOver Engine Bundle Manifest",
+  "description": "Immutable contract defining a versioned, 100% open-source runtime Engine Bundle consumed by NotOver.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "engineId",
+    "displayName",
+    "version",
+    "buildDateUtc",
+    "hostPlatform",
+    "translationProfile",
+    "provenance",
+    "components",
+    "paths",
+    "requiredEntitlements"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0.0",
+      "description": "Semantic version of the Engine Manifest contract."
+    },
+    "engineId": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9.]+)*$",
+      "description": "Unique immutable identifier, e.g., wine-11.2-arm64ec-fex-2611."
+    },
+    "displayName": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 120
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.]+)?$"
+    },
+    "buildDateUtc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "hostPlatform": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["os", "minOsVersion", "arch", "pageSizeBytes"],
+      "properties": {
+        "os": { "type": "string", "const": "macos" },
+        "minOsVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+$" },
+        "arch": { "type": "string", "const": "arm64" },
+        "pageSizeBytes": { "type": "integer", "const": 16384 }
+      }
+    },
+    "translationProfile": {
+      "type": "string",
+      "enum": ["arm64ec-fex", "x86_64-rosetta-diagnostic"],
+      "description": "Primary production path is arm64ec-fex (zero Rosetta). x86_64-rosetta-diagnostic is strictly for A/B triage on macOS 27."
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fossOnlyVerified", "builderRecipeCommit", "archiveSha256"],
+      "properties": {
+        "fossOnlyVerified": { "type": "boolean", "const": true },
+        "builderRecipeCommit": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+        "archiveSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "sourceReleaseUrl": { "type": "string", "format": "uri" }
+      }
+    },
+    "components": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["wine", "cpuTranslator", "vulkanDriver", "graphicsTranslators"],
+      "properties": {
+        "wine": { "$ref": "#/$defs/componentDescriptor" },
+        "cpuTranslator": { "$ref": "#/$defs/componentDescriptor" },
+        "vulkanDriver": { "$ref": "#/$defs/componentDescriptor" },
+        "graphicsTranslators": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dxmt": { "$ref": "#/$defs/componentDescriptor" },
+            "dxvk": { "$ref": "#/$defs/componentDescriptor" },
+            "vkd3dProton": { "$ref": "#/$defs/componentDescriptor" },
+            "d9mt": { "$ref": "#/$defs/componentDescriptor" }
+          }
+        }
+      }
+    },
+    "paths": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "wineBinary",
+        "wineserverBinary",
+        "winebootBinary",
+        "unixLibDir",
+        "vulkanIcdJson"
+      ],
+      "properties": {
+        "wineBinary": { "type": "string" },
+        "wineserverBinary": { "type": "string" },
+        "winebootBinary": { "type": "string" },
+        "unixLibDir": { "type": "string" },
+        "fexArm64ecDll": { "type": "string" },
+        "fexWow64Dll": { "type": "string" },
+        "vulkanIcdJson": { "type": "string" },
+        "moltenVkFallbackIcdJson": { "type": "string" },
+        "dxmtDllDir": { "type": "string" },
+        "dxvkDllDir": { "type": "string" },
+        "vkd3dProtonDllDir": { "type": "string" },
+        "d9mtDllDir": { "type": "string" },
+        "goldenTemplatePrefixDir": { "type": "string" }
+      }
+    },
+    "requiredEntitlements": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "com.apple.security.cs.allow-jit",
+          "com.apple.security.cs.allow-unsigned-executable-memory",
+          "com.apple.security.cs.disable-library-validation"
+        ]
+      },
+      "minItems": 2,
+      "uniqueItems": true
+    }
+  },
+  "$defs": {
+    "componentDescriptor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "spdxLicense", "upstreamRepo", "commitOrTag"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "spdxLicense": {
+          "type": "string",
+          "enum": ["MIT", "LGPL-2.1-or-later", "LGPL-2.1-only", "zlib", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause"]
+        },
+        "upstreamRepo": { "type": "string", "format": "uri" },
+        "commitOrTag": { "type": "string" },
+        "peArch": {
+          "type": "string",
+          "enum": ["arm64ec", "aarch64", "x86_64", "i386", "macho-arm64"]
+        }
+      }
+    }
+  }
+}

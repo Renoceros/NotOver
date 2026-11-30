@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://notover.dev/contracts/bottle-config.schema.json",
+  "title": "NotOver Bottle Container Configuration",
+  "description": "Configuration contract for an isolated APFS copy-on-write WINEPREFIX managed by NotOver.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "bottleId",
+    "displayName",
+    "createdAtUtc",
+    "updatedAtUtc",
+    "engineId",
+    "windowsVersion",
+    "syncPrimitive",
+    "displayConfig",
+    "shaderVaultEnabled",
+    "installedVerbs",
+    "environmentOverrides"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "bottleId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "displayName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "createdAtUtc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updatedAtUtc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "engineId": {
+      "type": "string",
+      "description": "References an installed EngineManifest.engineId."
+    },
+    "clonedFromTemplateSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Tracks the Golden Template Prefix digest used during APFS clonefile(2) creation."
+    },
+    "windowsVersion": {
+      "type": "string",
+      "enum": ["win11", "win10", "win7"],
+      "default": "win10"
+    },
+    "syncPrimitive": {
+      "type": "string",
+      "enum": ["msync", "esync", "server"],
+      "default": "msync",
+      "description": "Mach semaphore synchronization mode on Darwin."
+    },
+    "displayConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["retinaMode", "dpi", "virtualDesktop"],
+      "properties": {
+        "retinaMode": { "type": "boolean", "default": true },
+        "dpi": { "type": "integer", "minimum": 96, "maximum": 384, "default": 96 },
+        "virtualDesktop": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled"],
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "width": { "type": "integer", "minimum": 640, "maximum": 7680 },
+            "height": { "type": "integer", "minimum": 480, "maximum": 4320 }
+          }
+        }
+      }
+    },
+    "shaderVaultEnabled": {
+      "type": "boolean",
+      "default": true,
+      "description": "Symlinks DXMT, KosmicKrisp, DXVK, and vkd3d-proton shader caches to the persistent global ShaderVault."
+    },
+    "installedVerbs": {
+      "type": "array",
+      "items": { "type": "string" },
+      "uniqueItems": true
+    },
+    "driveMappings": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Maps DOS drive letters (e.g., D:, E:) to sanctioned host directories; Z: is NOT mapped to / by default unless explicitly enabled for sandboxing hygiene."
+    },
+    "environmentOverrides": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    }
+  }
+}
