@@ -135,4 +135,53 @@ struct RuntimeSupervisorTests {
         #expect(inspection.grantedEntitlements.contains(RuntimeEntitlement.allowJit.rawValue))
         #expect(inspection.grantedEntitlements.contains(RuntimeEntitlement.allowUnsignedExecutableMemory.rawValue))
     }
+
+    @Test("WineProcessSupervisor escalates timeout to SIGKILL when target ignores SIGTERM")
+    func supervisorEscalatesTimeoutToSigkill() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("notover-timeout-\(UUID().uuidString)")
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let prefixURL = tempRoot.appendingPathComponent("prefix")
+        let workDirURL = tempRoot.appendingPathComponent("game")
+        try fm.createDirectory(at: prefixURL, withIntermediateDirectories: true)
+        try fm.createDirectory(at: workDirURL, withIntermediateDirectories: true)
+
+        let scriptURL = tempRoot.appendingPathComponent("ignore-term.sh")
+        let scriptContent = """
+        #!/bin/sh
+        trap '' TERM
+        sleep 60
+        """
+        try scriptContent.write(to: scriptURL, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+
+        let plan = LaunchPlan(
+            gameId: UUID(),
+            title: "SIGTERM-Ignoring Mock",
+            bottleId: UUID(),
+            engineId: "mock-engine",
+            translationProfile: .arm64ecFex,
+            prefixURL: prefixURL,
+            wineExecutableURL: scriptURL,
+            wineserverExecutableURL: tempRoot.appendingPathComponent("nonexistent-wineserver"),
+            targetExecutableURL: scriptURL,
+            workingDirectoryURL: workDirURL,
+            arguments: [],
+            environment: ["PATH": "/bin:/usr/bin"],
+            graphicsRoute: GraphicsRoute(backend: .gdiSoftware, vulkanIcd: .none)
+        )
+
+        let supervisor = WineProcessSupervisor()
+        let summary = try await supervisor.execute(
+            plan: plan,
+            logBuffer: LogRingBuffer(capacity: 64),
+            timeoutSeconds: 0.3,
+            reaperGraceSeconds: 0.2
+        )
+        #expect(summary.timedOut == true)
+        #expect(summary.reaperCleanShutdown == true)
+        #expect(summary.wallClockDurationMs < 5000)
+    }
 }

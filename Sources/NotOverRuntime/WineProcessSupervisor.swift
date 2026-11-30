@@ -122,7 +122,7 @@ public actor WineProcessSupervisor {
 
         var fullArgs = [binaryPath]
         if plan.targetExecutableURL.path != binaryPath {
-            fullArgs.append(plan.targetExecutableURL.path)
+            fullArgs.append(plan.windowsExecutablePath ?? plan.targetExecutableURL.path)
         }
         fullArgs.append(contentsOf: plan.arguments)
 
@@ -188,6 +188,8 @@ public actor WineProcessSupervisor {
         var peakMb = 0.0
         var waitStatus: Int32 = 0
         var exited = false
+        var timeoutTriggeredAt: ContinuousClock.Instant? = nil
+        var timeoutEscalatedKill = false
 
         while !exited {
             if let sample = telemetrySampler.sample(
@@ -215,11 +217,26 @@ public actor WineProcessSupervisor {
                 let elapsed = startedAt.duration(to: ContinuousClock.now)
                 let secs = Double(elapsed.components.seconds) + (Double(elapsed.components.attoseconds) / 1e18)
                 if secs >= timeoutSeconds {
-                    await logBuffer.append(
-                        source: .supervisor,
-                        line: "[TIMEOUT] Exceeded \(String(format: "%.2f", timeoutSeconds))s budget; reaping PGID \(pgid)."
-                    )
-                    _ = kill(-pgid, SIGTERM)
+                    if let triggered = timeoutTriggeredAt {
+                        let sinceTrigger = triggered.duration(to: ContinuousClock.now)
+                        let triggerSecs = Double(sinceTrigger.components.seconds) + (Double(sinceTrigger.components.attoseconds) / 1e18)
+                        if !timeoutEscalatedKill && triggerSecs >= 1.5 {
+                            timeoutEscalatedKill = true
+                            _ = kill(-pgid, SIGKILL)
+                        }
+                    } else {
+                        timeoutTriggeredAt = ContinuousClock.now
+                        await logBuffer.append(
+                            source: .supervisor,
+                            line: "[TIMEOUT] Exceeded \(String(format: "%.2f", timeoutSeconds))s budget; stopping Wine session (PGID \(pgid))."
+                        )
+                        _ = await runWineserverKill(
+                            wineserverURL: plan.wineserverExecutableURL,
+                            prefixURL: plan.prefixURL,
+                            environment: plan.environment
+                        )
+                        _ = kill(-pgid, SIGTERM)
+                    }
                 }
             }
 
@@ -227,7 +244,7 @@ public actor WineProcessSupervisor {
         }
 
         // Reap wineserver and lingering PGID children FIRST so inherited stdout/stderr pipe FDs close promptly
-        let cleanReap = await reapProcessGroup(
+        var cleanReap = await reapProcessGroup(
             pgid: pgid,
             wineserverURL: plan.wineserverExecutableURL,
             prefixURL: plan.prefixURL,
@@ -236,8 +253,17 @@ public actor WineProcessSupervisor {
             logBuffer: logBuffer
         )
 
-        _ = await stdoutTask.value
-        _ = await stderrTask.value
+        let drained = await Self.awaitPipesWithTimeout(stdoutTask: stdoutTask, stderrTask: stderrTask, seconds: 0.6)
+        if !drained {
+            // Detached Wine service processes (e.g. winedevice.exe) inherited pipe FDs in another PGID.
+            _ = Self.killProcessesMatchingPrefix(plan.prefixURL.path)
+            let drainedAfterReap = await Self.awaitPipesWithTimeout(stdoutTask: stdoutTask, stderrTask: stderrTask, seconds: 0.6)
+            if !drainedAfterReap {
+                stdoutTask.cancel()
+                stderrTask.cancel()
+                cleanReap = false
+            }
+        }
 
         let duration = startedAt.duration(to: ContinuousClock.now)
         let wallMs = Int(duration.components.seconds * 1000)
@@ -268,6 +294,7 @@ public actor WineProcessSupervisor {
             wallClockDurationMs: wallMs,
             peakFootprintMb: peakMb,
             reaperCleanShutdown: cleanReap,
+            timedOut: (timeoutTriggeredAt != nil),
             logFileURL: logBuffer.logFileURL
         )
     }
@@ -355,7 +382,8 @@ public actor WineProcessSupervisor {
     private func runWineserverKill(
         wineserverURL: URL,
         prefixURL: URL,
-        environment: [String: String]
+        environment: [String: String],
+        forceKill9: Bool = false
     ) async -> Bool {
         let path = wineserverURL.path
         guard FileManager.default.isExecutableFile(atPath: path) else {
@@ -364,7 +392,7 @@ public actor WineProcessSupervisor {
         return await Task.detached {
             let proc = Process()
             proc.executableURL = wineserverURL
-            proc.arguments = ["-k"]
+            proc.arguments = [forceKill9 ? "-k9" : "-k"]
             var env = environment
             env["WINEPREFIX"] = prefixURL.path
             proc.environment = env
@@ -378,6 +406,90 @@ public actor WineProcessSupervisor {
                 return false
             }
         }.value
+    }
+
+    private static func awaitPipesWithTimeout(
+        stdoutTask: Task<Void, Never>,
+        stderrTask: Task<Void, Never>,
+        seconds: Double
+    ) async -> Bool {
+        final class PipeCompletionState: @unchecked Sendable {
+            private let lock = NSLock()
+            private var doneCount = 0
+            func markDone() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                doneCount += 1
+                return doneCount >= 2
+            }
+            func isAllDone() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return doneCount >= 2
+            }
+        }
+
+        let state = PipeCompletionState()
+        Task.detached {
+            _ = await stdoutTask.value
+            _ = state.markDone()
+        }
+        Task.detached {
+            _ = await stderrTask.value
+            _ = state.markDone()
+        }
+
+        let ticks = max(1, Int((seconds * 1000.0) / 50.0))
+        for _ in 0..<ticks {
+            if state.isAllDone() {
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return state.isAllDone()
+    }
+
+    private static func killProcessesMatchingPrefix(_ prefixPath: String) -> Int {
+        let needle = Data("WINEPREFIX=\(prefixPath)".utf8)
+        let bufferSize = proc_listallpids(nil, 0)
+        guard bufferSize > 0 else { return 0 }
+
+        var pids = [pid_t](repeating: 0, count: Int(bufferSize) + 64)
+        let actualBytes = pids.withUnsafeMutableBytes { rawBuf in
+            proc_listallpids(rawBuf.baseAddress, Int32(rawBuf.count))
+        }
+        guard actualBytes > 0 else { return 0 }
+        let count = Int(actualBytes) / MemoryLayout<pid_t>.size
+
+        var argmax: Int32 = 0
+        var argmaxSize = MemoryLayout<Int32>.size
+        var mibArgmax: [Int32] = [CTL_KERN, KERN_ARGMAX]
+        sysctl(&mibArgmax, 2, &argmax, &argmaxSize, nil, 0)
+        if argmax <= 0 { argmax = 65536 }
+
+        var killed = 0
+        let selfPid = getpid()
+        var procArgsBuffer = [UInt8](repeating: 0, count: Int(argmax))
+
+        for i in 0..<count {
+            let pid = pids[i]
+            if pid <= 1 || pid == selfPid { continue }
+
+            var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+            var size = procArgsBuffer.count
+            let rc = procArgsBuffer.withUnsafeMutableBytes { rawBuf in
+                sysctl(&mib, 3, rawBuf.baseAddress, &size, nil, 0)
+            }
+            if rc == 0 && size > 0 {
+                let slice = Data(procArgsBuffer[0..<size])
+                if slice.range(of: needle) != nil {
+                    if kill(pid, SIGKILL) == 0 {
+                        killed += 1
+                    }
+                }
+            }
+        }
+        return killed
     }
 
     private static func streamPipe(

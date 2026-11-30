@@ -22,6 +22,7 @@ public struct LaunchPlan: Sendable, Equatable, Codable {
     public var wineExecutableURL: URL
     public var wineserverExecutableURL: URL
     public var targetExecutableURL: URL
+    public var windowsExecutablePath: String?
     public var workingDirectoryURL: URL
     public var arguments: [String]
     public var environment: [String: String]
@@ -39,6 +40,7 @@ public struct LaunchPlan: Sendable, Equatable, Codable {
         wineExecutableURL: URL,
         wineserverExecutableURL: URL,
         targetExecutableURL: URL,
+        windowsExecutablePath: String? = nil,
         workingDirectoryURL: URL,
         arguments: [String],
         environment: [String: String],
@@ -55,6 +57,7 @@ public struct LaunchPlan: Sendable, Equatable, Codable {
         self.wineExecutableURL = wineExecutableURL
         self.wineserverExecutableURL = wineserverExecutableURL
         self.targetExecutableURL = targetExecutableURL
+        self.windowsExecutablePath = windowsExecutablePath
         self.workingDirectoryURL = workingDirectoryURL
         self.arguments = arguments
         self.environment = environment
@@ -120,6 +123,7 @@ public struct ProcessExitSummary: Sendable, Codable, Equatable {
     public var wallClockDurationMs: Int
     public var peakFootprintMb: Double
     public var reaperCleanShutdown: Bool
+    public var timedOut: Bool
     public var logFileURL: URL?
 
     public init(
@@ -128,6 +132,7 @@ public struct ProcessExitSummary: Sendable, Codable, Equatable {
         wallClockDurationMs: Int,
         peakFootprintMb: Double,
         reaperCleanShutdown: Bool,
+        timedOut: Bool = false,
         logFileURL: URL? = nil
     ) {
         self.exitCode = exitCode
@@ -135,6 +140,7 @@ public struct ProcessExitSummary: Sendable, Codable, Equatable {
         self.wallClockDurationMs = wallClockDurationMs
         self.peakFootprintMb = peakFootprintMb
         self.reaperCleanShutdown = reaperCleanShutdown
+        self.timedOut = timedOut
         self.logFileURL = logFileURL
     }
 }

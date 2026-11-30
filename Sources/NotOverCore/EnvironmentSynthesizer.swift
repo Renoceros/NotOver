@@ -140,6 +140,12 @@ public struct EnvironmentSynthesizer: Sendable {
             prefixURL: standardizedPrefixURL
         )
 
+        let windowsDosPath = Self.resolveWindowsDosPath(
+            for: targetExecutableURL,
+            prefixURL: standardizedPrefixURL,
+            driveMappings: bottle.driveMappings
+        )
+
         return LaunchPlan(
             gameId: game.gameId,
             title: game.title,
@@ -150,6 +156,7 @@ public struct EnvironmentSynthesizer: Sendable {
             wineExecutableURL: resolvedEngine.wineBinaryURL,
             wineserverExecutableURL: resolvedEngine.wineserverBinaryURL,
             targetExecutableURL: targetExecutableURL,
+            windowsExecutablePath: windowsDosPath,
             workingDirectoryURL: workingDirectoryURL,
             arguments: game.launchArguments ?? [],
             environment: env,
@@ -165,7 +172,7 @@ public struct EnvironmentSynthesizer: Sendable {
         let base = "mscoree,mshtml="
         switch backend {
         case .dxmtD3d11:
-            return "\(base);d3d11,d3d10core,dxgi=n,b"
+            return "\(base);d3d11,d3d10core,dxgi,winemetal=b,n"
         case .dxvkD3d9:
             return "\(base);d3d9,d3d8=n,b"
         case .d9mtD3d9:
@@ -187,7 +194,15 @@ public struct EnvironmentSynthesizer: Sendable {
 
         switch backend {
         case .dxmtD3d11:
-            sourceDirURL = resolvedEngine.dxmtDllDirURL
+            // DXMT builtin DLLs are installed directly into wine/lib/wine/{x86_64-windows,i386-windows}
+            // by assemble-engine-bundle.sh and resolved via Wine's builtin search path (d3d11,...=b,n).
+            // Only stage into system32/syswow64 when an engine ships native-only x64/x32 overrides.
+            guard let dllRootURL = resolvedEngine.dxmtDllDirURL else { return [] }
+            let fm = FileManager.default
+            if fm.fileExists(atPath: dllRootURL.appendingPathComponent("x86_64-windows").path) {
+                return []
+            }
+            sourceDirURL = dllRootURL
             candidateDLLs = ["d3d11.dll", "d3d10core.dll", "dxgi.dll"]
         case .dxvkD3d9:
             sourceDirURL = resolvedEngine.dxvkDllDirURL
@@ -261,7 +276,7 @@ public struct EnvironmentSynthesizer: Sendable {
                     )
                 }
             }
-        } else {
+        } else if !fm.fileExists(atPath: dllRootURL.path) {
             // Pure manifest / virtual path synthesis when engine artifacts are not materialized on disk.
             for dll in candidateDLLs {
                 rules.append(
@@ -286,6 +301,39 @@ public struct EnvironmentSynthesizer: Sendable {
         }
 
         return rules
+    }
+
+    public static func resolveWindowsDosPath(
+        for targetURL: URL,
+        prefixURL: URL,
+        driveMappings: [String: String]?
+    ) -> String? {
+        let targetPath = targetURL.standardizedFileURL.path
+        let driveCPath = prefixURL.appendingPathComponent("drive_c", isDirectory: true).standardizedFileURL.path
+        let driveCPrefix = driveCPath.hasSuffix("/") ? driveCPath : "\(driveCPath)/"
+        if targetPath.hasPrefix(driveCPrefix) {
+            let rel = String(targetPath.dropFirst(driveCPrefix.count))
+            return "C:\\" + rel.replacingOccurrences(of: "/", with: "\\")
+        }
+
+        if let driveMappings {
+            let sortedMappings = driveMappings
+                .map { (drive: $0.key, hostPath: URL(fileURLWithPath: $0.value).standardizedFileURL.path) }
+                .sorted { $0.hostPath.count > $1.hostPath.count }
+
+            for mapping in sortedMappings {
+                let normalizedHostPrefix = mapping.hostPath.hasSuffix("/")
+                    ? mapping.hostPath
+                    : "\(mapping.hostPath)/"
+                if targetPath.hasPrefix(normalizedHostPrefix) {
+                    let rel = String(targetPath.dropFirst(normalizedHostPrefix.count))
+                    let driveLetter = mapping.drive.trimmingCharacters(in: CharacterSet(charactersIn: ":")).uppercased()
+                    return "\(driveLetter):\\" + rel.replacingOccurrences(of: "/", with: "\\")
+                }
+            }
+        }
+
+        return nil
     }
 
     private static func resolveTargetURL(

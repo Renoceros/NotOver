@@ -35,7 +35,7 @@ struct AddLocalExecutableSheet: View {
 
                 TextField("Display Title", text: $title)
 
-                TextField("Optional Steam AppID (e.g. 461040 for Pico Park Classic)", text: $steamAppIdText)
+                TextField("Optional Steam AppID (e.g. 239030 for Papers, Please)", text: $steamAppIdText)
 
                 Stepper("Validation Ladder Rung: \(ladderRung)", value: $ladderRung, in: 0...5)
 
@@ -139,8 +139,8 @@ struct InstallSteamDepotSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: AppStore
 
-    @State private var appIdText: String = "461040"
-    @State private var title: String = "PICO PARK: Classic Edition"
+    @State private var appIdText: String = "239030"
+    @State private var title: String = "Papers, Please"
     @State private var ladderRung: Int = 1
 
     var body: some View {
@@ -160,9 +160,9 @@ struct InstallSteamDepotSheet: View {
             }
 
             HStack {
-                Button("Preset: PICO PARK Classic (461040)") {
-                    appIdText = "461040"
-                    title = "PICO PARK: Classic Edition"
+                Button("Preset: Papers, Please (239030)") {
+                    appIdText = "239030"
+                    title = "Papers, Please"
                     ladderRung = 1
                 }
                 .buttonStyle(.bordered)

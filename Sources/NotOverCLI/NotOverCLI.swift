@@ -441,6 +441,9 @@ struct NotOverCLIEntry {
             print("[LOG] \(savedLog.path)")
         }
 
+        let intentionalTimeoutExit = summary.timedOut
+        let benchmarkSuccess = (summary.exitCode == 0 || intentionalTimeoutExit) && summary.reaperCleanShutdown
+
         if recordBenchmark {
             var updated = matchedGame
             updated.latestBenchmark = BenchmarkRecord(
@@ -448,12 +451,12 @@ struct NotOverCLIEntry {
                 coldLaunchMs: summary.wallClockDurationMs,
                 peakRssMb: summary.peakFootprintMb,
                 cleanShutdownVerified: summary.reaperCleanShutdown,
-                status: (summary.exitCode == 0 && summary.reaperCleanShutdown) ? .verifiedGold : .crashes
+                status: benchmarkSuccess ? .verifiedGold : .crashes
             )
             try await store.saveGame(updated)
         }
 
-        if summary.exitCode != 0 {
+        if summary.exitCode != 0 && !intentionalTimeoutExit {
             Foundation.exit(summary.exitCode)
         }
     }

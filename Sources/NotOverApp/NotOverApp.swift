@@ -51,8 +51,8 @@ struct RootWorkspaceView: View {
                         onAddLocal: { showAddLocalSheet = true },
                         onInstallPicoPark: {
                             store.installSteamWindowsDepot(
-                                appId: 461040,
-                                title: "PICO PARK: Classic Edition",
+                                appId: 239030,
+                                title: "Papers, Please",
                                 ladderRung: 1
                             )
                         }
@@ -245,7 +245,7 @@ struct EmptyLibraryStateView: View {
                 }
                 .buttonStyle(.borderedProminent)
 
-                Button("Fetch Rung 1 MMMVP: PICO PARK Classic (Steam QR)") {
+                Button("Fetch Rung 1 MMMVP: Papers, Please (Steam QR)") {
                     onInstallPicoPark()
                 }
                 .buttonStyle(.bordered)

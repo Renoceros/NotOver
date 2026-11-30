@@ -498,7 +498,22 @@ struct NotOverCoreTests {
                 engineRootURL: engineRootURL
             )
             #expect(dxmtPlan.environment["VK_ICD_FILENAMES"] == nil)
-            #expect(dxmtPlan.environment["WINEDLLOVERRIDES"] == "mscoree,mshtml=;d3d11,d3d10core,dxgi=n,b")
+            #expect(dxmtPlan.environment["WINEDLLOVERRIDES"] == "mscoree,mshtml=;d3d11,d3d10core,dxgi,winemetal=b,n")
+
+            // Verify G:\ DOS path synthesis when bottle maps g: to the game folder
+            var mappedBottle = bottle
+            mappedBottle.driveMappings = ["g:": "/Games/PapersPlease"]
+            var papersGame = picoParkGame
+            papersGame.executablePath = "/Games/PapersPlease/PapersPlease.exe"
+            papersGame.workingDirectory = "/Games/PapersPlease"
+            let mappedPlan = try synthesizer.synthesizeLaunchPlan(
+                game: papersGame,
+                bottle: mappedBottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRootURL
+            )
+            #expect(mappedPlan.windowsExecutablePath == "G:\\PapersPlease.exe")
 
             // Verify Kernel Anti-Cheat block and explicit env override escape hatch
             var anticheatGame = picoParkGame

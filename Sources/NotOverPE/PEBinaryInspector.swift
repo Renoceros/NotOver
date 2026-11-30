@@ -637,6 +637,14 @@ public struct PEBinaryInspector: Sendable {
         ]
         let detectedRuntimeTags = orderedTagCandidates.filter { tagSet.contains($0) }
 
+        // Windows UnityPlayer.dll dynamically loads Direct3D 11 (d3d11.dll + dxgi.dll) at runtime
+        // as its default renderer even when only opengl32.dll appears in static .idata imports.
+        if tagSet.contains(.unityIl2cpp) || tagSet.contains(.unityMono) {
+            graphicsSet.insert(.d3d11)
+            graphicsSet.insert(.dxgi)
+            importedGraphicsApis = orderedGraphicsCandidates.filter { graphicsSet.contains($0) }
+        }
+
         return PEMetadata(
             machine: parsed.machine,
             is64Bit: parsed.is64Bit,

@@ -288,6 +288,25 @@ struct PEBinaryInspectorTests {
             _ = try inspector.inspect(executableURL: missingURL)
         }
     }
+
+    @Test("Unity IL2CPP with only static opengl32.dll auto-adds D3D11 + DXGI")
+    func unityIl2cppAddsD3d11AndDxgi() throws {
+        let inspector = PEBinaryInspector()
+        let unityStub = SyntheticPEBuilder.build(
+            machine: 0x8664,
+            optionalMagic: 0x020B,
+            subsystem: 2,
+            sectionAlignment: 4096,
+            standardImports: ["UnityPlayer.dll", "opengl32.dll"]
+        )
+        let meta = try inspector.inspect(
+            data: unityStub,
+            companionFileNames: ["UnityPlayer.dll", "GameAssembly.dll"]
+        )
+        #expect(meta.detectedRuntimeTags.contains(.unityIl2cpp))
+        #expect(meta.importedGraphicsApis.contains(.d3d11))
+        #expect(meta.importedGraphicsApis.contains(.dxgi))
+    }
 }
 
 // MARK: - Deterministic Synthetic PE32 / PE32+ Binary Builder
