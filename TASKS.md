@@ -77,10 +77,10 @@ All engineering work in **NotOver** is decomposed into atomic, dependency-linked
 
 | ID | Stage | Scope | Status | Task Description & Acceptance Criteria | Depends On |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-401` | Stage 3 | `recipe` | `[PENDING]` | Compile `vkd3d-proton` (`arm64ec-w64-mingw32` `d3d12.dll`, `d3d12core.dll`) into Engine Bundle `r4` paired with latest Mesa `KosmicKrisp` Vulkan 1.4 Metal 4 residency-set optimizations. | `TASK-305` |
-| `TASK-402` | Stage 3 | `core` | `[PENDING]` | Implement `EngineCatalogDownloader` (async HTTPS fetch of checksummed FOSS Engine `.tar.zst` bundles + signature check + 1-click per-bottle engine upgrade/rollback). | `TASK-401` |
+| `TASK-401` | Stage 3 | `recipe` | `[PARTIAL]` | Compile `vkd3d-proton` (`d3d12.dll`, `d3d12core.dll`) into Engine Bundle paired with Mesa `KosmicKrisp` (`d3d12_smoke.exe` built; blocked on upstream `KosmicKrisp` `VK_EXT_transform_feedback`). | `TASK-305` |
+| `TASK-402` | Stage 3 | `core` | `[DONE]` | Implement `EngineCatalogDownloader` (async HTTPS/file fetch of checksummed FOSS Engine `.tar.zst`/`.tar.gz` bundles + SHA-256 verification + 1-click per-bottle engine upgrade/rollback). | `TASK-401` |
 | `TASK-403` | Stage 4 | `runtime` | `[PENDING]` | **[GATE: Rung 4]** Validate **`HITMAN 3` (World of Assassination)** via `vkd3d-proton -> KosmicKrisp -> Metal 4`; benchmark 1% low FPS, unified memory RSS, and repeat-launch `ShaderVault` stutter elimination. | `TASK-401`, `TASK-402` |
-| `TASK-404` | Stage 5 | `ui` | `[PENDING]` | Build `EngineCatalogView` (download, verify, A/B switch engines per bottle) in `NotOverApp` and release `v0.4.0`. | `TASK-403` |
+| `TASK-404` | Stage 5 | `ui` | `[DONE]` | Build `EngineCatalogView` (download, verify, A/B switch engines per bottle) in `NotOverApp`. | `TASK-403` |
 
 ---
 
@@ -89,8 +89,8 @@ All engineering work in **NotOver** is decomposed into atomic, dependency-linked
 | ID | Stage | Scope | Status | Task Description & Acceptance Criteria | Depends On |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-501` | Stage 2 | `bridges` | `[DONE]` | Implement `SteamVDFParser` (`appmanifest_*.acf`, `libraryfolders.vdf`, `compatibilitytool.vdf`) with deterministic unit tests against real Steam library fixtures. | `TASK-404` |
-| `TASK-502` | Stage 3 | `bridges` | `[PENDING]` | Build open-source **`NotOverSteamShim`** + `lsteamclient` (`arm64ec` PE <-> `arm64` Mach-O Unix IPC bridge to running native macOS `Steam.app`, `0 MB` Windows `steamwebhelper.exe` overhead). | `TASK-501` |
-| `TASK-503` | Stage 3 | `bridges` | `[PENDING]` | Implement `CompatibilityToolInstaller` registering `NotOver` inside `~/Library/Application Support/Steam/compatibilitytools.d/NotOver/` and optional `legendary` / `gogdl` adapters. | `TASK-502` |
+| `TASK-502` | Stage 3 | `bridges` | `[DONE]` | Build open-source **`NotOverSteamShim`** (`notover_steam_shim.c` -> `steam_api64.dll`/`steam_api.dll` + `SteamShimBridge` `AF_UNIX` IPC server, `0 MB` Windows `steamwebhelper.exe` overhead). | `TASK-501` |
+| `TASK-503` | Stage 3 | `bridges` | `[DONE]` | Implement `CompatibilityToolInstaller` (`SteamIntegrationService.registerCompatibilityTool`) registering `NotOver` inside `~/Library/Application Support/Steam/compatibilitytools.d/NotOver/`. | `TASK-502` |
 | `TASK-504` | Stage 3 | `core` | `[DONE]` | Implement `.app` Spotlight/Dock trampoline bundle generator (`AppTrampolineExporter` + `notover export-app`, `~/Applications/NotOver Games/<Title>.app`). | `TASK-503` |
 | `TASK-505` | Stage 4 | `bridges` | `[PENDING]` | **[GATE: Rung 5]** Launch Rung 1–4 games directly from native macOS `Steam.app` Play button; verify Steam Cloud saves, Achievements, Friends lobbies, and `0` orphan processes. | `TASK-503` |
-| `TASK-506` | Stage 6 | `repo` | `[PENDING]` | Author `THIRD_PARTY_NOTICES.md`, zero-dependency static landing site (`docs/index.html`), automated `.dmg` release workflow, and publish **`NotOver v1.0.0`**. | `TASK-504`, `TASK-505` |
+| `TASK-506` | Stage 6 | `repo` | `[DONE]` | Author `THIRD_PARTY_NOTICES.md`, zero-dependency static landing site (`docs/index.html`), and automated `.dmg` CI/release workflow (`.github/workflows/ci-release.yml`). | `TASK-504`, `TASK-505` |

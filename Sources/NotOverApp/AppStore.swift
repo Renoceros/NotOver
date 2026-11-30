@@ -27,6 +27,7 @@ public final class AppStore {
     public var games: [GameProfile] = []
     public var bottles: [BottleConfig] = []
     public var engines: [DiscoveredEngineItem] = []
+    public var catalogEntries: [EngineCatalogEntry] = []
     public var steamApps: [InstalledSteamApp] = []
 
     public var selectedGameId: UUID?
@@ -399,16 +400,83 @@ public final class AppStore {
 
     public func exportAppShortcut(for game: GameProfile) {
         do {
-            let bundledCli = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/notover")
-            let fallbackCli = URL(fileURLWithPath: CommandLine.arguments[0])
-                .deletingLastPathComponent()
-                .appendingPathComponent("notover")
-            let cliURL = FileManager.default.isExecutableFile(atPath: bundledCli.path) ? bundledCli : fallbackCli
+            let cliURL = resolveNotoverCLIURL()
             let exportedURL = try AppTrampolineExporter().exportTrampoline(for: game, notoverCLIURL: cliURL)
             statusMessage = "[EXPORTED] \(exportedURL.path)"
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    public func fetchEngineCatalog(from urlString: String) {
+        guard let url = URL(string: urlString.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            errorMessage = "Invalid engine catalog URL."
+            return
+        }
+        isBusy = true
+        let currentPaths = self.paths
+        Task {
+            defer { self.isBusy = false }
+            do {
+                let entries = try await EngineCatalogDownloader(paths: currentPaths).fetchCatalog(from: url)
+                self.catalogEntries = entries
+                self.statusMessage = "[CATALOG] Loaded \(entries.count) engine entries."
+            } catch {
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func installCatalogEngine(_ entry: EngineCatalogEntry) {
+        isBusy = true
+        let currentPaths = self.paths
+        Task {
+            defer { self.isBusy = false }
+            do {
+                let installed = try await EngineCatalogDownloader(paths: currentPaths).installEngine(entry: entry)
+                await self.reloadAll()
+                self.statusMessage = "[ENGINE] Installed '\(installed.manifest.engineId)'."
+            } catch {
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func switchBottleEngine(bottleId: UUID, toEngineId: String) {
+        isBusy = true
+        let currentPaths = self.paths
+        Task {
+            defer { self.isBusy = false }
+            do {
+                _ = try await EngineCatalogDownloader(paths: currentPaths)
+                    .switchBottleEngine(bottleId: bottleId, toEngineId: toEngineId)
+                await self.reloadAll()
+                self.statusMessage = "[ENGINE] Switched bottle to '\(toEngineId)'."
+            } catch {
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func registerSteamCompatibilityTool() {
+        do {
+            let compatDir = try steamService.registerCompatibilityTool(
+                notoverExecutableURL: resolveNotoverCLIURL()
+            )
+            statusMessage = "[STEAM-PLAY] Registered NotOver compatibility tool at \(compatDir.path)"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func resolveNotoverCLIURL() -> URL {
+        let bundledCli = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/notover")
+        if FileManager.default.isExecutableFile(atPath: bundledCli.path) {
+            return bundledCli
+        }
+        return URL(fileURLWithPath: CommandLine.arguments[0])
+            .deletingLastPathComponent()
+            .appendingPathComponent("notover")
     }
 
     private func appendConsoleEntry(_ entry: LogEntry) {

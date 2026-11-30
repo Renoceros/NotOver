@@ -115,4 +115,23 @@ struct SteamBridgesTests {
         #expect(launchText.contains(game.gameId.uuidString))
         #expect(launchText.contains("'/usr/local/bin/notover' run"))
     }
+
+    @Test("SteamShimBridge serves session and ping responses over AF_UNIX IPC")
+    func steamShimBridgeIpcRoundTrip() throws {
+        let sockURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notover-shim-test-\(UUID().uuidString.prefix(8)).sock")
+        let bridge = SteamShimBridge(socketURL: sockURL, steamId64: 76561198012345678, activeAppId: 239030)
+        try bridge.start()
+        defer { bridge.stop() }
+
+        let pingResp = bridge.handle(request: SteamShimRequest(command: "ping"))
+        #expect(pingResp.ok == true)
+        #expect(pingResp.message == "pong")
+        #expect(pingResp.appId == 239030)
+
+        let sessionResp = bridge.handle(request: SteamShimRequest(command: "get_session", appId: 728880))
+        #expect(sessionResp.ok == true)
+        #expect(sessionResp.appId == 728880)
+        #expect(sessionResp.steamId64 == 76561198012345678)
+    }
 }

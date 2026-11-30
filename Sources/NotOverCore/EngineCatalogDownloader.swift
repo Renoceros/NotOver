@@ -1,0 +1,253 @@
+import CryptoKit
+import Foundation
+import NotOverModels
+
+public struct EngineCatalogEntry: Codable, Sendable, Equatable, Identifiable {
+    public let engineId: String
+    public let displayName: String
+    public let version: String
+    public let translationProfile: TranslationProfile
+    public let downloadURL: URL
+    public let sha256: String
+    public let sizeBytes: Int64
+    public let releaseNotes: String?
+
+    public var id: String { engineId }
+
+    public init(
+        engineId: String,
+        displayName: String,
+        version: String,
+        translationProfile: TranslationProfile,
+        downloadURL: URL,
+        sha256: String,
+        sizeBytes: Int64,
+        releaseNotes: String? = nil
+    ) {
+        self.engineId = engineId
+        self.displayName = displayName
+        self.version = version
+        self.translationProfile = translationProfile
+        self.downloadURL = downloadURL
+        self.sha256 = sha256
+        self.sizeBytes = sizeBytes
+        self.releaseNotes = releaseNotes
+    }
+}
+
+public struct EngineCatalogIndex: Codable, Sendable, Equatable {
+    public let schemaVersion: String
+    public let entries: [EngineCatalogEntry]
+
+    public init(schemaVersion: String = "1.0.0", entries: [EngineCatalogEntry]) {
+        self.schemaVersion = schemaVersion
+        self.entries = entries
+    }
+}
+
+public struct EngineCatalogDownloader: Sendable {
+    public let paths: AppPaths
+    public let cacheDirURL: URL
+
+    public init(
+        paths: AppPaths = AppPaths(),
+        cacheDirURL: URL? = nil
+    ) {
+        self.paths = paths
+        if let cacheDirURL {
+            self.cacheDirURL = cacheDirURL.standardizedFileURL
+        } else {
+            self.cacheDirURL = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Caches/NotOver/Engines", isDirectory: true)
+                .standardizedFileURL
+        }
+    }
+
+    public func fetchCatalog(from catalogURL: URL) async throws -> [EngineCatalogEntry] {
+        let data: Data
+        if catalogURL.isFileURL {
+            data = try Data(contentsOf: catalogURL)
+        } else {
+            let (downloadedData, response) = try await URLSession.shared.data(from: catalogURL)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                throw NotOverError.configurationInvalid(
+                    reason: "Engine catalog request failed with HTTP \(http.statusCode) for \(catalogURL.absoluteString)"
+                )
+            }
+            data = downloadedData
+        }
+
+        let index = try JSONDecoder().decode(EngineCatalogIndex.self, from: data)
+        return index.entries.sorted { $0.engineId < $1.engineId }
+    }
+
+    @discardableResult
+    public func verifyArchiveSHA256(at fileURL: URL, expectedHex: String) throws -> String {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+
+        var hasher = SHA256()
+        while true {
+            let chunk = try handle.read(upToCount: 1024 * 1024)
+            guard let chunk, !chunk.isEmpty else { break }
+            hasher.update(data: chunk)
+        }
+
+        let actualHex = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        let normalizedExpected = expectedHex.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalizedExpected.isEmpty, actualHex == normalizedExpected else {
+            throw NotOverError.configurationInvalid(
+                reason: "Engine archive SHA-256 mismatch (expected \(normalizedExpected), got \(actualHex))"
+            )
+        }
+        return actualHex
+    }
+
+    public func installEngine(entry: EngineCatalogEntry) async throws -> (manifest: EngineManifest, rootURL: URL) {
+        try paths.ensureDirectoriesExist()
+        let fm = FileManager.default
+        try fm.createDirectory(at: cacheDirURL, withIntermediateDirectories: true)
+
+        let archiveName = entry.downloadURL.lastPathComponent.isEmpty
+            ? "\(entry.engineId).tar.gz"
+            : entry.downloadURL.lastPathComponent
+        let cachedArchiveURL = cacheDirURL.appendingPathComponent("\(entry.engineId)-\(archiveName)")
+
+        if !fm.fileExists(atPath: cachedArchiveURL.path) {
+            if entry.downloadURL.isFileURL {
+                try fm.copyItem(at: entry.downloadURL, to: cachedArchiveURL)
+            } else {
+                let (tempURL, response) = try await URLSession.shared.download(from: entry.downloadURL)
+                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    throw NotOverError.configurationInvalid(
+                        reason: "Engine download failed with HTTP \(http.statusCode) for \(entry.engineId)"
+                    )
+                }
+                if fm.fileExists(atPath: cachedArchiveURL.path) {
+                    try fm.removeItem(at: cachedArchiveURL)
+                }
+                try fm.moveItem(at: tempURL, to: cachedArchiveURL)
+            }
+        }
+
+        do {
+            _ = try verifyArchiveSHA256(at: cachedArchiveURL, expectedHex: entry.sha256)
+        } catch {
+            try? fm.removeItem(at: cachedArchiveURL)
+            throw error
+        }
+
+        let stagingURL = paths.enginesDirURL.appendingPathComponent(".staging-\(UUID().uuidString)", isDirectory: true)
+        try paths.validateContainment(candidateURL: stagingURL, inside: paths.enginesDirURL)
+        try fm.createDirectory(at: stagingURL, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: stagingURL) }
+
+        try extractArchive(at: cachedArchiveURL, into: stagingURL)
+
+        let extractedRootURL = try locateExtractedEngineRoot(in: stagingURL)
+        let manifestURL = extractedRootURL.appendingPathComponent("manifest.json", isDirectory: false)
+        let manifestData = try Data(contentsOf: manifestURL)
+        let manifest = try JSONDecoder().decode(EngineManifest.self, from: manifestData)
+
+        guard manifest.schemaVersion == EngineManifest.currentSchemaVersion else {
+            throw NotOverError.schemaMismatch(
+                expected: EngineManifest.currentSchemaVersion,
+                actual: manifest.schemaVersion
+            )
+        }
+        guard manifest.provenance.fossOnlyVerified else {
+            throw NotOverError.configurationInvalid(
+                reason: "Downloaded engine '\(manifest.engineId)' failed FOSS provenance check."
+            )
+        }
+
+        let destinationURL = paths.enginesDirURL
+            .appendingPathComponent(manifest.engineId, isDirectory: true)
+            .standardizedFileURL
+        try paths.validateContainment(candidateURL: destinationURL, inside: paths.enginesDirURL)
+
+        if fm.fileExists(atPath: destinationURL.path) {
+            try fm.removeItem(at: destinationURL)
+        }
+        try fm.moveItem(at: extractedRootURL, to: destinationURL)
+
+        return (manifest: manifest, rootURL: destinationURL)
+    }
+
+    @discardableResult
+    public func switchBottleEngine(bottleId: UUID, toEngineId: String) async throws -> BottleConfig {
+        let registry = EngineRegistryActor(paths: paths)
+        _ = try await registry.engine(id: toEngineId)
+
+        let bottleService = BottleCloneService(paths: paths)
+        var loaded = try bottleService.loadBottle(id: bottleId).config
+        loaded.engineId = toEngineId
+        try bottleService.saveBottle(loaded)
+        return loaded
+    }
+
+    private func extractArchive(at archiveURL: URL, into destinationURL: URL) throws {
+        let lowerName = archiveURL.lastPathComponent.lowercased()
+        let process = Process()
+        if lowerName.hasSuffix(".tar.zst") || lowerName.hasSuffix(".tzst") {
+            let zstdPath = ["/opt/homebrew/bin/zstd", "/usr/local/bin/zstd", "/usr/bin/zstd"]
+                .first { FileManager.default.isExecutableFile(atPath: $0) }
+            guard let zstdPath else {
+                throw NotOverError.configurationInvalid(
+                    reason: "zstd binary not found to extract \(archiveURL.lastPathComponent)"
+                )
+            }
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = [
+                "-c",
+                "\"$1\" -dc \"$2\" | /usr/bin/tar -xf - -C \"$3\"",
+                "sh",
+                zstdPath,
+                archiveURL.path,
+                destinationURL.path
+            ]
+        } else {
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+            process.arguments = ["-xf", archiveURL.path, "-C", destinationURL.path]
+        }
+
+        let errPipe = Pipe()
+        process.standardError = errPipe
+        try process.run()
+        process.waitUntilExit()
+
+        guard process.terminationStatus == 0 else {
+            let errText = String(
+                data: errPipe.fileHandleForReading.readDataToEndOfFile(),
+                encoding: .utf8
+            )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "unknown tar error"
+            throw NotOverError.configurationInvalid(
+                reason: "Failed to extract engine archive \(archiveURL.lastPathComponent): \(errText)"
+            )
+        }
+    }
+
+    private func locateExtractedEngineRoot(in stagingURL: URL) throws -> URL {
+        let fm = FileManager.default
+        let directManifest = stagingURL.appendingPathComponent("manifest.json", isDirectory: false)
+        if fm.fileExists(atPath: directManifest.path) {
+            return stagingURL
+        }
+
+        let children = try fm.contentsOfDirectory(
+            at: stagingURL,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        )
+        for child in children {
+            let isDir = (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            if isDir, fm.fileExists(atPath: child.appendingPathComponent("manifest.json").path) {
+                return child
+            }
+        }
+
+        throw NotOverError.configurationInvalid(
+            reason: "Extracted engine archive does not contain manifest.json"
+        )
+    }
+}

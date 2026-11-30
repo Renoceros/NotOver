@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 import NotOverModels
@@ -671,5 +672,98 @@ struct NotOverCoreTests {
         try payload.write(to: pinnedPath)
         let verifiedURL = try await installer.ensureCachedArtifact(for: pinnedSpec)
         #expect(verifiedURL == pinnedPath)
+    }
+
+    @Test("EngineCatalogDownloader verifies SHA-256, extracts local engine archive, and switches bottle engine")
+    func engineCatalogDownloaderTests() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("notover-catalog-test-\(UUID().uuidString)")
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let paths = AppPaths(rootURL: tempRoot.appendingPathComponent("NotOverAppSupport"))
+        try paths.ensureDirectoriesExist()
+
+        let engineSourceDir = tempRoot.appendingPathComponent("source-engine/wine-test-r4", isDirectory: true)
+        try fm.createDirectory(at: engineSourceDir, withIntermediateDirectories: true)
+        let manifest = makeTestEngineManifest(engineId: "wine-test-r4")
+        let manifestData = try JSONEncoder().encode(manifest)
+        try manifestData.write(to: engineSourceDir.appendingPathComponent("manifest.json"))
+
+        let archiveURL = tempRoot.appendingPathComponent("wine-test-r4.tar.gz")
+        let tar = Process()
+        tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+        tar.arguments = ["-czf", archiveURL.path, "-C", tempRoot.appendingPathComponent("source-engine").path, "wine-test-r4"]
+        try tar.run()
+        tar.waitUntilExit()
+        #expect(tar.terminationStatus == 0)
+
+        let downloader = EngineCatalogDownloader(
+            paths: paths,
+            cacheDirURL: tempRoot.appendingPathComponent("cache")
+        )
+        let archiveBytes = try Data(contentsOf: archiveURL)
+        let shaHex = SHA256.hash(data: archiveBytes).map { String(format: "%02x", $0) }.joined()
+
+        let catalogIndex = EngineCatalogIndex(entries: [
+            EngineCatalogEntry(
+                engineId: "wine-test-r4",
+                displayName: "Wine Test R4",
+                version: "11.21-r4",
+                translationProfile: .arm64ecFex,
+                downloadURL: archiveURL,
+                sha256: shaHex,
+                sizeBytes: Int64(archiveBytes.count)
+            )
+        ])
+        let catalogURL = tempRoot.appendingPathComponent("engine-catalog.json")
+        try JSONEncoder().encode(catalogIndex).write(to: catalogURL)
+
+        let entries = try await downloader.fetchCatalog(from: catalogURL)
+        #expect(entries.count == 1)
+        #expect(entries[0].engineId == "wine-test-r4")
+
+        // Tampered SHA-256 must fail before extraction
+        let badEntry = EngineCatalogEntry(
+            engineId: "wine-test-r4",
+            displayName: "Tampered",
+            version: "11.21-r4",
+            translationProfile: .arm64ecFex,
+            downloadURL: archiveURL,
+            sha256: String(repeating: "0", count: 64),
+            sizeBytes: Int64(archiveBytes.count)
+        )
+        do {
+            _ = try await downloader.installEngine(entry: badEntry)
+            Issue.record("Expected SHA-256 mismatch error")
+        } catch {
+            // Expected
+        }
+
+        let installed = try await downloader.installEngine(entry: entries[0])
+        #expect(installed.manifest.engineId == "wine-test-r4")
+        #expect(fm.fileExists(atPath: paths.enginesDirURL.appendingPathComponent("wine-test-r4/manifest.json").path))
+
+        // Create dummy bottle and switch its engineId
+        let bottleService = BottleCloneService(paths: paths)
+        let dummyPrefix = tempRoot.appendingPathComponent("dummy-prefix", isDirectory: true)
+        try fm.createDirectory(at: dummyPrefix.appendingPathComponent("dosdevices"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: dummyPrefix.appendingPathComponent("drive_c/windows/system32"), withIntermediateDirectories: true)
+        let otherManifest = makeTestEngineManifest(engineId: "wine-other-r1")
+        let otherEngineRoot = paths.enginesDirURL.appendingPathComponent("wine-other-r1", isDirectory: true)
+        try fm.createDirectory(at: otherEngineRoot.appendingPathComponent("template-prefix/dosdevices"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: otherEngineRoot.appendingPathComponent("template-prefix/drive_c/windows/system32"), withIntermediateDirectories: true)
+        try JSONEncoder().encode(otherManifest).write(to: otherEngineRoot.appendingPathComponent("manifest.json"))
+
+        let created = try bottleService.createBottle(
+            displayName: "Switch Bottle",
+            engine: otherManifest,
+            engineRootURL: otherEngineRoot,
+            gameDirectoryToMap: nil
+        )
+        #expect(created.config.engineId == "wine-other-r1")
+
+        let switched = try await downloader.switchBottleEngine(bottleId: created.config.bottleId, toEngineId: "wine-test-r4")
+        #expect(switched.engineId == "wine-test-r4")
     }
 }

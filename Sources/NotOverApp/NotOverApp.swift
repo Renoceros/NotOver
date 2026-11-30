@@ -29,6 +29,7 @@ struct RootWorkspaceView: View {
     @Bindable var store: AppStore
     @State private var showAddLocalSheet = false
     @State private var showSteamDepotSheet = false
+    @State private var showEngineCatalogSheet = false
 
     var body: some View {
         NavigationSplitView {
@@ -79,6 +80,12 @@ struct RootWorkspaceView: View {
                 }
 
                 Button {
+                    showEngineCatalogSheet = true
+                } label: {
+                    Label("Engines", systemImage: "shippingbox")
+                }
+
+                Button {
                     store.isConsoleExpanded.toggle()
                 } label: {
                     Label("Console", systemImage: "terminal")
@@ -96,6 +103,9 @@ struct RootWorkspaceView: View {
         }
         .sheet(isPresented: $showSteamDepotSheet) {
             InstallSteamDepotSheet(store: store)
+        }
+        .sheet(isPresented: $showEngineCatalogSheet) {
+            EngineCatalogView(store: store)
         }
     }
 }

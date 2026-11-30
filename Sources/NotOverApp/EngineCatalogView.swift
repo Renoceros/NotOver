@@ -1,0 +1,114 @@
+import SwiftUI
+import NotOverCore
+import NotOverModels
+
+struct EngineCatalogView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Bindable var store: AppStore
+
+    @State private var catalogURLText: String = "https://github.com/Renoceros/NotOver/releases/latest/download/engine-catalog.json"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("FOSS Engine Catalog & Steam Play")
+                    .font(.title3.bold())
+                Spacer()
+                Button("Register in Steam Play") {
+                    store.registerSteamCompatibilityTool()
+                }
+                .controlSize(.small)
+                .help("Registers NotOver in ~/Library/Application Support/Steam/compatibilitytools.d/NotOver")
+            }
+
+            GroupBox("Installed FOSS Engine Bundles (\(store.engines.count))") {
+                if store.engines.isEmpty {
+                    Text("No engine bundles installed in ~/Library/Application Support/NotOver/Engines/.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(store.engines) { item in
+                            HStack(alignment: .top) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.manifest.engineId)
+                                        .font(.caption.monospaced().bold())
+                                    let dxmtVersion = item.manifest.components.graphicsTranslators.dxmt?.version ?? "none"
+                                    let vkd3dVersion = item.manifest.components.graphicsTranslators.vkd3dProton?.version ?? "none"
+                                    Text("Wine \(item.manifest.components.wine.version) · \(item.manifest.translationProfile.rawValue) · DXMT \(dxmtVersion) · vkd3d \(vkd3dVersion)")
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text("[FOSS-VERIFIED]")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.green)
+                            }
+                        }
+                    }
+                    .padding(8)
+                }
+            }
+
+            GroupBox("Remote / Local Checksummed Engine Catalog (.tar.zst)") {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        TextField("Catalog JSON URL (https:// or file://)", text: $catalogURLText)
+                            .font(.caption.monospaced())
+                        Button("Fetch Catalog") {
+                            store.fetchEngineCatalog(from: catalogURLText)
+                        }
+                        .disabled(store.isBusy)
+                    }
+
+                    if store.catalogEntries.isEmpty {
+                        Text("Fetch a signed/SHA-256 engine catalog JSON to install or A/B test additional engine releases.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(store.catalogEntries) { entry in
+                                    let alreadyInstalled = store.engines.contains(where: { $0.id == entry.engineId })
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("\(entry.displayName) (\(entry.engineId))")
+                                                .font(.caption.monospaced().bold())
+                                            Text("v\(entry.version) · \(entry.translationProfile.rawValue) · SHA-256: \(entry.sha256.prefix(12))...")
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        if alreadyInstalled {
+                                            Text("[INSTALLED]")
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(.green)
+                                        } else {
+                                            Button("Install") {
+                                                store.installCatalogEngine(entry)
+                                            }
+                                            .controlSize(.small)
+                                            .disabled(store.isBusy)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 160)
+                    }
+                }
+                .padding(8)
+            }
+
+            HStack {
+                Spacer()
+                Button("Close") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 620)
+    }
+}

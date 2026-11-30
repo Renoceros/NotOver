@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NotOver — Zero-VM FOSS Windows Game Orchestrator for Apple Silicon</title>
+  <style>
+    :root { color-scheme: light dark; --fg: #1c1e21; --muted: #5a6270; --bg: #ffffff; --card: #f5f7fa; --border: #dde2ea; --accent: #0b6bcb; }
+    @media (prefers-color-scheme: dark) {
+      :root { --fg: #eceff4; --muted: #a3adbd; --bg: #111418; --card: #1a1f26; --border: #2a313c; --accent: #4ea1ff; }
+    }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; line-height: 1.6; color: var(--fg); background: var(--bg); max-width: 860px; margin: 0 auto; padding: 3rem 1.5rem; }
+    h1, h2, h3 { line-height: 1.25; }
+    code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; background: var(--card); border: 1px solid var(--border); border-radius: 6px; }
+    pre { padding: 1rem; overflow-x: auto; }
+    code { padding: 0.15em 0.35em; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; margin: 1.5rem 0; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <h1>NotOver</h1>
+  <p>A 100% open-source, zero-VM Windows game orchestrator for Apple Silicon (<code>arm64</code>). NotOver runs unmodified Windows games directly as native macOS processes with APFS Copy-on-Write bottles, static PE routing, and 1-hop Metal 4 graphics translation.</p>
+
+  <div class="grid">
+    <div class="card">
+      <h3>Zero OS Virtualization</h3>
+      <p>No Linux VM, no guest kernel, and no Windows desktop bloat. Direct Wine + FEX-darwin user-space execution.</p>
+    </div>
+    <div class="card">
+      <h3>1-Hop Metal 4 Graphics</h3>
+      <p>Routes D3D11 directly through DXMT to Metal 4, and D3D8/9/12 through DXVK / vkd3d-proton to Mesa KosmicKrisp.</p>
+    </div>
+    <div class="card">
+      <h3>Strict Z:\ Quarantine</h3>
+      <p>Every bottle strips <code>dosdevices/z:</code> and maps only the scoped game directory onto <code>G:\</code>.</p>
+    </div>
+  </div>
+
+  <h2>Quick Start</h2>
+  <pre><code>git clone https://github.com/Renoceros/NotOver.git
+cd NotOver
+./scripts/verify.sh
+./scripts/bundle-app.sh 0.4.0</code></pre>
+
+  <p>See the <a href="https://github.com/Renoceros/NotOver">GitHub repository</a>, <a href="https://github.com/Renoceros/NotOver/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a>, and <a href="https://github.com/Renoceros/NotOver/blob/main/THIRD_PARTY_NOTICES.md">THIRD_PARTY_NOTICES.md</a>.</p>
+
+  <footer>NotOver — Open-source Apple Silicon translation orchestrator.</footer>
+</body>
+</html>

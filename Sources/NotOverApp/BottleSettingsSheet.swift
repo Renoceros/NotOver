@@ -8,6 +8,7 @@ struct BottleSettingsSheet: View {
     let game: GameProfile
 
     @State private var bottle: BottleConfig?
+    @State private var selectedEngineId: String = ""
     @State private var retinaMode: Bool = true
     @State private var dpi: Double = 96
     @State private var windowsVersion: WindowsVersion = .win10
@@ -26,6 +27,14 @@ struct BottleSettingsSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         Form {
+                            if !store.engines.isEmpty {
+                                Picker("Engine Bundle", selection: $selectedEngineId) {
+                                    ForEach(store.engines) { item in
+                                        Text(item.manifest.engineId).tag(item.id)
+                                    }
+                                }
+                            }
+
                             Picker("Windows Version", selection: $windowsVersion) {
                                 ForEach(WindowsVersion.allCases, id: \.self) { ver in
                                     Text(ver.rawValue.uppercased()).tag(ver)
@@ -103,6 +112,9 @@ struct BottleSettingsSheet: View {
 
                     Button("Save & Apply Registry") {
                         var updated = currentBottle
+                        if !selectedEngineId.isEmpty {
+                            updated.engineId = selectedEngineId
+                        }
                         updated.windowsVersion = windowsVersion
                         updated.syncPrimitive = syncPrimitive
                         updated.shaderVaultEnabled = shaderVaultEnabled
@@ -134,6 +146,7 @@ struct BottleSettingsSheet: View {
         .onAppear {
             if let loaded = store.bottles.first(where: { $0.bottleId == game.bottleId }) {
                 bottle = loaded
+                selectedEngineId = loaded.engineId
                 retinaMode = loaded.displayConfig.retinaMode
                 dpi = Double(loaded.displayConfig.dpi)
                 windowsVersion = loaded.windowsVersion
