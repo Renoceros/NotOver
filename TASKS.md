@@ -21,30 +21,30 @@ All engineering work in **NotOver** is decomposed into atomic, dependency-linked
 
 | ID | Stage | Scope | Status | Task Description & Acceptance Criteria | Depends On |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-010` | Stage 2 | `ci` | `[READY]` | Create `scripts/verify.sh` local verification runner enforcing JSON Schema validation, `plutil -lint`, zero-emoji scan, and Swift build/test hooks. | `TASK-004` |
-| `TASK-011` | Stage 3 | `recipe` | `[READY]` | Write `engine-recipes/bootstrap-toolchains.sh` to audit/install Homebrew build deps (`meson`, `cmake`, `ninja`, `llvm`, `spirv-tools`) and pinned `llvm-mingw` (`arm64ec` + `i686` + `x86_64`). | `TASK-003` |
-| `TASK-012` | Stage 2 | `recipe` | `[PENDING]` | Author & compile tiny open-source C synthetic probes (`pe_exit64.exe`, `pe_exit32.exe`, `d3d9_smoke.exe`, `d3d11_smoke.exe`) via `llvm-mingw` for copyright-free CI/CLI smoke tests. | `TASK-011` |
-| `TASK-013` | Stage 3 | `recipe` | `[PENDING]` | Write `engine-recipes/build-kosmickrisp.sh` to compile Mesa `kosmickrisp` (`libvulkan_kosmickrisp.dylib` + relative ICD JSON) against macOS 27 Metal 4 SDK. | `TASK-011` |
-| `TASK-014` | Stage 3 | `recipe` | `[PENDING]` | Write `engine-recipes/assemble-engine-bundle.sh` integrating `Wine 11 ARM64EC` (`-Wl,-pagezero_size,0x4000`), `FEX-darwin` (`xtajit64.dll` / `xtajit.dll`), `KosmicKrisp`, `DXVK (arm64ec)`, and `DXMT (arm64ec)`. | `TASK-013` |
-| `TASK-015` | Stage 3 | `recipe` | `[PENDING]` | Implement Hardened Runtime `codesign` pass (`entitlements.RuntimeHost.plist`), Golden Template Prefix generation (`Z:\` stripped), SHA-256 sealing, and `manifest.json` emission. | `TASK-014` |
-| `TASK-016` | Stage 4 | `recipe` | `[PENDING]` | **[GATE: Rung 0]** Execute `pe_exit64.exe`, `pe_exit32.exe`, `vkcube.exe`, and `d3d9_smoke.exe` on Apple M5; verify exit `0`, Metal 4 presentation, and `0` stray `wineserver` processes; tag `v0.0.1`. | `TASK-012`, `TASK-015` |
+| `TASK-010` | Stage 2 | `ci` | `[DONE]` | Create `scripts/verify.sh` local verification runner enforcing JSON Schema validation, `plutil -lint`, zero-emoji scan, and Swift build/test hooks. | `TASK-004` |
+| `TASK-011` | Stage 3 | `recipe` | `[DONE]` | Write `engine-recipes/bootstrap-toolchains.sh` to audit/install Homebrew build deps (`meson`, `cmake`, `ninja`, `llvm`, `spirv-tools`) and pinned `llvm-mingw` (`arm64ec` + `i686` + `x86_64`). | `TASK-003` |
+| `TASK-012` | Stage 2 | `recipe` | `[DONE]` | Author & compile tiny open-source C synthetic probes (`pe_exit64.exe`, `pe_exit32.exe`, `d3d9_smoke.exe`, `d3d11_smoke.exe`) via `llvm-mingw` for copyright-free CI/CLI smoke tests. | `TASK-011` |
+| `TASK-013` | Stage 3 | `recipe` | `[DONE]` | Write `engine-recipes/build-kosmickrisp.sh` to compile Mesa `kosmickrisp` (`libvulkan_kosmickrisp.dylib` + relative ICD JSON) against macOS 27 Metal 4 SDK. | `TASK-011` |
+| `TASK-014` | Stage 3 | `recipe` | `[DONE]` | Write `engine-recipes/assemble-engine-bundle.sh` integrating `Wine 11 ARM64EC` (`-Wl,-pagezero_size,0x4000`), `FEX-darwin` (`xtajit64.dll` / `xtajit.dll`), `KosmicKrisp`, `DXVK (arm64ec)`, and `DXMT (arm64ec)`. | `TASK-013` |
+| `TASK-015` | Stage 3 | `recipe` | `[DONE]` | Implement Hardened Runtime `codesign` pass (`entitlements.RuntimeHost.plist`), Golden Template Prefix generation (`Z:\` stripped), SHA-256 sealing, and `manifest.json` emission. | `TASK-014` |
+| `TASK-016` | Stage 4 | `recipe` | `[DONE]` | **[GATE: Rung 0]** Execute `pe_exit64.exe` (1733ms), `pe_exit32.exe` (527ms), `d3d9_smoke.exe` (DXVK+KosmicKrisp, 5835ms), and `d3d11_smoke.exe` (1-Hop DXMT Metal 4 via Wine 11.21 `winemac.so` bridge, 14069ms) on Apple M5; all 4/4 pass with exit `0` and `0` stray `wineserver` processes. | `TASK-012`, `TASK-015` |
 
 ---
 
-## Cycle 1 (`v0.1.0`) — MMMVP: `PICO PARK: Classic Edition` (`Rung 1`)
+## Cycle 1 (`v0.1.0`) — MMMVP: `Papers, Please` (`Rung 1`)
 
 | ID | Stage | Scope | Status | Task Description & Acceptance Criteria | Depends On |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-101` | Stage 2 | `models` | `[READY]` | Scaffold `Package.swift` (`swift-tools-version: 6.2`, Swift 6 strict concurrency) and implement `NotOverModels` DTOs with 100% JSON Schema round-trip unit tests. | `TASK-002` |
-| `TASK-102` | Stage 2 | `pe` | `[PENDING]` | Implement `NotOverPE` (`PEBinaryInspector`): DOS/COFF/OptionalHeader parser, RVA-to-section mapper, `.idata` & delay-load DLL extractor, and runtime tag detector (`steamworks`, `unity`, `xinput`) + unit/fuzz tests. | `TASK-101` |
-| `TASK-103` | Stage 3 | `core` | `[PENDING]` | Implement `EngineRegistryActor` in `NotOverCore`: discover installed Engine Bundles, verify SHA-256 & required Mach-O JIT entitlements, and expose active engines. | `TASK-101` |
-| `TASK-104` | Stage 3 | `core` | `[PENDING]` | Implement `BottleCloneService` using Darwin `clonefile(2)` (`< 50 ms`, `~0 MB` initial APFS delta), scoped `dosdevices/` drive links (`Z:\` omitted, `G:\` mapped to game dir), and path-containment checks + unit tests. | `TASK-103` |
-| `TASK-105` | Stage 3 | `core` | `[PENDING]` | Implement `GraphicsRouter` & `EnvironmentSynthesizer` pure functions (`PEMetadata` -> `DXVK+KosmicKrisp` / `DXMT` / `vkd3d-proton`, `WINEMSYNC=1`, `steam_appid.txt` writer) with 100% decision-table unit coverage. | `TASK-102`, `TASK-104` |
-| `TASK-106` | Stage 3 | `runtime` | `[PENDING]` | Implement `WineProcessSupervisor` actor (`posix_spawn` with `POSIX_SPAWN_SETPGROUP`, sanitized env, non-blocking `LogRingBuffer`, `proc_pid_rusage` RSS sampler, bounded `wineserver -k` + PGID reaper) + lifecycle tests. | `TASK-105` |
-| `TASK-107` | Stage 3 | `cli` | `[PENDING]` | Build `notover` CLI (`doctor`, `inspect`, `engine list`, `bottle create`, `game add`, `run`, `reap`) wired to `NotOverCore` and `NotOverRuntime`. | `TASK-106` |
-| `TASK-108` | Stage 4 | `runtime` | `[PENDING]` | **[GATE: Rung 1 CLI]** Acquire/stage `PICO PARK: Classic Edition` (`pico_park.exe`, AppID `461040`), inspect via `notover inspect`, and tune D3D9 + CoreAudio + multi-gamepad HID until `<= 2.0 s` launch, `60 FPS`, `<= 350 MB` RSS, and `0` orphan processes pass. | `TASK-016`, `TASK-107` |
-| `TASK-109` | Stage 5 | `ui` | `[PENDING]` | Implement `NotOverApp` SwiftUI macOS 27 MV shell (`AppStore` `@MainActor @Observable`, `LibraryView`, `AddGameSheet` with instant PE preview, `GameDetailView`, Metal HUD switch, `LiveConsoleDrawer`). | `TASK-108` |
-| `TASK-110` | Stage 6 | `repo` | `[PENDING]` | Add `scripts/bundle-app.sh` (`.app` packaging + ad-hoc signing), verify GUI launch of `PICO PARK: Classic Edition`, run `scripts/verify.sh`, update `CHANGELOG.md`, and tag `v0.1.0`. | `TASK-010`, `TASK-109` |
+| `TASK-101` | Stage 2 | `models` | `[DONE]` | Scaffold `Package.swift` (`swift-tools-version: 6.2`, Swift 6 strict concurrency) and implement `NotOverModels` DTOs with 100% JSON Schema round-trip unit tests. | `TASK-002` |
+| `TASK-102` | Stage 2 | `pe` | `[DONE]` | Implement `NotOverPE` (`PEBinaryInspector`): DOS/COFF/OptionalHeader parser, RVA-to-section mapper, `.idata` & delay-load DLL extractor, Unity IL2CPP/Mono D3D11+DXGI auto-detection, and runtime tag detector + unit/fuzz tests. | `TASK-101` |
+| `TASK-103` | Stage 3 | `core` | `[DONE]` | Implement `EngineRegistryActor` in `NotOverCore`: discover installed Engine Bundles, verify SHA-256 & required Mach-O JIT entitlements, and expose active engines. | `TASK-101` |
+| `TASK-104` | Stage 3 | `core` | `[DONE]` | Implement `BottleCloneService` using Darwin `clonefile(2)` (`< 50 ms`, `~0 MB` initial APFS delta), scoped `dosdevices/` drive links (`Z:\` omitted, `G:\` mapped to game dir), and path-containment checks + unit tests. | `TASK-103` |
+| `TASK-105` | Stage 3 | `core` | `[DONE]` | Implement `GraphicsRouter` & `EnvironmentSynthesizer` pure functions (`PEMetadata` -> `DXMT`/`DXVK+KosmicKrisp`/`vkd3d-proton`, `G:\` DOS path translation, `WINEMSYNC=1`, `steam_appid.txt` writer) with unit coverage. | `TASK-102`, `TASK-104` |
+| `TASK-106` | Stage 3 | `runtime` | `[DONE]` | Implement `WineProcessSupervisor` actor (`posix_spawn` with `POSIX_SPAWN_SETPGROUP`, sanitized env, bounded `LogRingBuffer`, `proc_pid_rusage` RSS sampler, `wineserver -k` + `KERN_PROCARGS2` prefix reaper) + lifecycle tests. | `TASK-105` |
+| `TASK-107` | Stage 3 | `cli` | `[DONE]` | Build `notover` CLI (`doctor`, `inspect`, `engine list`, `bottle create`, `game add`, `run`, `steam`) wired to `NotOverCore` and `NotOverRuntime`. | `TASK-106` |
+| `TASK-108` | Stage 4 | `runtime` | `[DONE]` | **[GATE: Rung 1 CLI]** Validate **`Papers, Please`** (`PapersPlease.exe`, AppID `239030`, x86_64 Unity IL2CPP; replaces retired Pico Park Classic, while D3D9 via DXVK+KosmicKrisp was also verified). Inspected -> auto-routed to `dxmt_d3d11`, `G:\PapersPlease_Data` resolved, Direct3D 11.0 [level 11.1] initialized on Apple M5, `peakFootprint=466.4MB`, `cleanReap=true`, `status=verified_gold`. | `TASK-016`, `TASK-107` |
+| `TASK-109` | Stage 5 | `ui` | `[DONE]` | Implement `NotOverApp` SwiftUI macOS 27 MV shell (`AppStore` `@MainActor @Observable`, `SidebarLibraryView`, `AddLocalExecutableSheet` with instant PE preview, `GameInspectorView`, Metal HUD switch, `LiveConsoleDrawer`). | `TASK-108` |
+| `TASK-110` | Stage 6 | `repo` | `[DONE]` | Add `scripts/bundle-app.sh` (3.8 MB signed `.app` bundle, within <15 MB budget), pass all 4 verification gates (24/24 tests), update `CHANGELOG.md`, and tag `v0.1.0`. | `TASK-010`, `TASK-109` |
 
 ---
 

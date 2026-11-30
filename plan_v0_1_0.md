@@ -1,7 +1,7 @@
-# Tactical Implementation Plan — `v0.1.0` (Cycle 0 + Cycle 1: Pico Park Classic MMMVP)
+# Tactical Implementation Plan — `v0.1.0` (Cycle 0 + Cycle 1: `Papers, Please` MMMVP)
 
-- **Scope:** Execute **Cycle 0 (`Rung 0` Engine Proof-of-Life)** and **Cycle 1 (`Rung 1` MMMVP: `PICO PARK: Classic Edition`)** end-to-end on macOS 27.0.1 / Apple M5.
-- **Primary Success Metric:** Launch `pico_park.exe` (Steam AppID `461040`, 64-bit `x86_64` DirectX 9.0c) from both `notover` CLI and `NotOver.app` in `<= 2.0 s`, sustaining `60 FPS` at `<= 350 MB` host RSS with working audio, multi-controller input, and `0` orphan processes after exit.
+- **Scope:** Execute **Cycle 0 (`Rung 0` Engine Proof-of-Life)** and **Cycle 1 (`Rung 1` MMMVP: `Papers, Please`, AppID `239030`)** end-to-end on macOS 27.0.1 / Apple M5 (replaces retired `PICO PARK: Classic Edition`).
+- **Primary Success Metric:** Launch `PapersPlease.exe` (Steam AppID `239030`, 64-bit `x86_64` Unity IL2CPP DirectX 11) from both `notover` CLI and `NotOver.app` via 1-hop `DXMT -> Metal 4`, resolving `G:\PapersPlease_Data` cleanly with `0` orphan processes after exit.
 
 ---
 

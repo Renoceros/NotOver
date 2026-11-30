@@ -10,7 +10,7 @@ This document serves as the central architectural index and visual map of the re
 
 | Artifact | Role |
 | :--- | :--- |
-| [documentation/PRD.md](./documentation/PRD.md) | **Tier 1 Product Spec:** Competitive gap analysis (`steamac`, CrossOver, Whisky, Sikarugir), measurable engineering goals, budgets, and the 6-Rung Game Escalation Ladder starting at **PICO PARK: Classic Edition**. |
+| [documentation/PRD.md](./documentation/PRD.md) | **Tier 1 Product Spec:** Competitive gap analysis (`steamac`, CrossOver, Whisky, Sikarugir), measurable engineering goals, budgets, and the 6-Rung Game Escalation Ladder anchored at **Papers, Please** (Rung 1 MMMVP). |
 | [documentation/TECH_DOCS.md](./documentation/TECH_DOCS.md) | **Tier 2 Technical Spec:** Darwin 16KB page & low-4GB WoW64 mitigations, `FEX-darwin` ARM64EC JIT, `DXMT` / `KosmicKrisp` / `vkd3d-proton` routing, APFS `clonefile(2)` bottles, Global Shader Vault, Swift 6 actor topology, and ADRs `001`–`006`. |
 | [documentation/ENGINE_BUILD_SPEC.md](./documentation/ENGINE_BUILD_SPEC.md) | **Engine SBOM & Build Recipes:** Reproducible compilation flags (`llvm-mingw`, `meson`, `cmake`) and Mach-O Hardened Runtime JIT signing (`codesign`) for every FOSS runtime component. |
 | [documentation/GIT_AND_SDLC.md](./documentation/GIT_AND_SDLC.md) | **Governance & SDLC Spec:** Trunk-based branching, Conventional Commits dictionary, Dual-Axis SemVer, 5-layer Quality Gates, and the 6-Stage Closed-Loop SDLC. |
@@ -19,7 +19,7 @@ This document serves as the central architectural index and visual map of the re
 | [contracts/game-profile.schema.json](./contracts/game-profile.schema.json) | **Schema Contract:** Static PE binary telemetry, graphics routing state, Steamworks shim mode, and empirical FPS/RSS/launch benchmarks. |
 | [contracts/entitlements.RuntimeHost.plist](./contracts/entitlements.RuntimeHost.plist) | **Mach-O Entitlements:** `allow-jit`, `allow-unsigned-executable-memory`, and `disable-library-validation` required on macOS 27 with SIP active. |
 | [roadmap_v1.0.0.md](./roadmap_v1.0.0.md) | **Tier 3 Strategic Roadmap:** Release milestones `v0.0.1` through `v1.0.0` aligned to Rungs 0–5. |
-| [plan_v0_1_0.md](./plan_v0_1_0.md) | **Tier 4 Tactical Plan:** Atomic execution blueprint for Cycle 0 + Cycle 1 (**MMMVP: PICO PARK: Classic Edition**). |
+| [plan_v0_1_0.md](./plan_v0_1_0.md) | **Tier 4 Tactical Plan:** Atomic execution blueprint for Cycle 0 + Cycle 1 (**MMMVP: Papers, Please**). |
 | [TASKS.md](./TASKS.md) | **Master SDLC Backlog:** Dependency-linked, ID-tracked engineering tasks (`TASK-001` through `TASK-510`) across all cycles. |
 
 ---

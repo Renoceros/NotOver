@@ -9,8 +9,8 @@ This roadmap maps the evolution of **NotOver** across **six complete, closed-loo
 | Cycle | Target Version | Ladder Rung | Anchor Validation Workload(s) | Core Architectural Capability Unlocked |
 | :--- | :--- | :--- | :--- | :--- |
 | **Cycle 0** | `v0.0.1` | **Rung 0** | Synthetic `pe_exit64.exe`, `pe_exit32.exe`, `vkcube.exe`, `d3d9_tri.exe` | Reproducible FOSS Engine Bundle (`Wine ARM64EC` + `FEX-darwin` + `KosmicKrisp` + `DXVK` + `DXMT`), JIT entitlements, Golden Prefix |
-| **Cycle 1 (MMMVP)** | `v0.1.0` | **Rung 1** | **`PICO PARK: Classic Edition`** (`pico_park.exe`, AppID `461040`, x86_64 D3D9) | Swift 6 Package (`Models`, `PE`, `Core`, `Runtime`, `CLI`, `App`), APFS `clonefile(2)` bottles, D3D9 auto-routing, multi-gamepad HID, deterministic reaper |
-| **Cycle 2** | `v0.2.0` | **Rung 2** | **`Papers, Please`**, **`shapez.io`** (Windows depots) | 32-bit `WoW64` (`xtajit.dll` + `-Wl,-pagezero_size,0x4000` preloader), Mesa `Zink` OpenGL-on-Vulkan, Retina/HiDPI scaling, native redistributable installer |
+| **Cycle 1 (MMMVP)** | `v0.1.0` | **Rung 1** | **`Papers, Please`** (`PapersPlease.exe`, AppID `239030`, x86_64 Unity IL2CPP D3D11) | Swift 6 Package (`Models`, `PE`, `Core`, `Runtime`, `CLI`, `App`), APFS `clonefile(2)` bottles, 1-hop DXMT + DXVK/KosmicKrisp routing, `G:\` DOS path translation, deterministic reaper |
+| **Cycle 2** | `v0.2.0` | **Rung 2** | **`shapez.io`** & 32-bit `i386` Indie depots | 32-bit `WoW64` (`xtajit.dll` + `-Wl,-pagezero_size,0x4000` preloader), Mesa `Zink` OpenGL-on-Vulkan, Retina/HiDPI scaling, native redistributable installer |
 | **Cycle 3** | `v0.3.0` | **Rung 3** | **`Overcooked! 2`**, **`Bloons TD 6`**, **`Oxygen Not Included`**, **`House Flipper`** | **1-Hop `DXMT` (`d3d10/d3d11` -> Metal 4 + MetalFX)**, Unity Mono/IL2CPP multithreaded GC stability under `FEX-darwin`, Global Shader Vault, GStreamer `mfplat` |
 | **Cycle 4** | `v0.4.0` | **Rung 4** | **`HITMAN 3` (World of Assassination)** | **Direct3D 12 (`vkd3d-proton arm64ec` -> `KosmicKrisp` Vulkan 1.4 -> Metal 4)**, async compute, bindless descriptors, automated Engine Downloader |
 | **Cycle 5** | `v1.0.0` | **Rung 5** | Native macOS `Steam.app` Play across Rungs 1–4 + Epic/GOG CLI | **`NotOverSteamShim` (`compatibilitytools.d` + `lsteamclient` IPC to macOS Steam, 0 MB `steamwebhelper.exe`)**, `.app` Dock trampolines, public FOSS v1.0 release |
@@ -29,8 +29,8 @@ This roadmap maps the evolution of **NotOver** across **six complete, closed-loo
 
 ---
 
-### Cycle 1 (`v0.1.0`) — MMMVP: `PICO PARK: Classic Edition` (`Rung 1`)
-- **Objective:** Deliver the complete vertical slice of `NotOver` (`notover` CLI + `NotOver.app` SwiftUI GUI) running **PICO PARK: Classic Edition** seamlessly.
+### Cycle 1 (`v0.1.0`) — MMMVP: `Papers, Please` (`Rung 1`)
+- **Objective:** Deliver the complete vertical slice of `NotOver` (`notover` CLI + `NotOver.app` SwiftUI GUI) running **`Papers, Please`** (`AppID 239030`, replacing retired Pico Park Classic) seamlessly via 1-hop DXMT -> Metal 4.
 - **Deliverables:**
   1. `Package.swift` (Swift 6 strict concurrency) with `NotOverModels`, `NotOverPE`, `NotOverCore`, `NotOverRuntime`, `NotOverCLI`, and `NotOverApp`.
   2. Static PE32/PE32+ header and `.idata` parser (`NotOverPE`) accurately identifying `pico_park.exe` (`x86_64`, `d3d9.dll`, `steam_api*.dll`, `xinput`).

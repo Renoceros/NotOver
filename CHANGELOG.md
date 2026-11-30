@@ -6,9 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-30
+
 ### Added
-- Established repository governance, MIT license boundary, and zero-VM / 100% open-source invariants (`.agent/rules/repository-invariants.md`, `CONTRIBUTING.md`).
-- Defined formal JSON Schema (Draft 2020-12) contracts for Engine Bundles (`contracts/engine-manifest.schema.json`), APFS Copy-on-Write Bottles (`contracts/bottle-config.schema.json`), and PE-inspected Game Profiles (`contracts/game-profile.schema.json`).
-- Defined Mach-O Hardened Runtime JIT and unsigned executable memory entitlement contract (`contracts/entitlements.RuntimeHost.plist`).
-- Authored 4-tier specification suite (`documentation/PRD.md`, `documentation/TECH_DOCS.md`, `documentation/ENGINE_BUILD_SPEC.md`, `documentation/GIT_AND_SDLC.md`, `roadmap_v1.0.0.md`, `plan_v0_1_0.md`, `TASKS.md`) and rendered SVG system diagrams (`docs/resources/`).
-- Configured GitHub Actions Gate 1-4 continuous integration workflow (`.github/workflows/ci.yml`) and structured issue/PR templates.
+- **Zero-VM FOSS Engine Bundle (`wine-11.21-osx64-r1`):** Reproducible build recipes (`engine-recipes/`) assembling Wine 11.21, custom-patched `winemac.so` (`_macdrv_functions` export + `RTLD_GLOBAL` constructor + `contentView` fallback for 1-hop `3Shain/dxmt` v0.80), universal Mesa `KosmicKrisp` Vulkan 1.4 driver, `DXVK` v3.2, `vkd3d-proton` v3.1, and `FEX-darwin` v0.1.1, signed with Hardened Runtime JIT entitlements.
+- **Swift 6 Modular Orchestrator & UI:** Zero-dependency `Package.swift` across `NotOverModels`, `NotOverPE` (static PE32/PE32+/ARM64EC + Unity IL2CPP/Mono D3D11 auto-routing), `NotOverCore` (APFS `clonefile(2)` bottles, `Z:\` quarantine, `G:\` DOS path translation, `ShaderVaultManager`), `NotOverRuntime` (`posix_spawn` PGID supervisor, `proc_pid_rusage` Mach RSS telemetry, `KERN_PROCARGS2` prefix orphan reaper), `NotOverBridges` (Steam VDF + `DepotDownloader` QR flow), `notover` CLI, and native SwiftUI `NotOver.app` (`3.87 MB`).
+- **Rung 0 & Rung 1 Hardware Verification (Apple M5 / macOS 27.0.1):**
+  - Rung 0 (4/4 synthetic probes): `pe_exit64.exe`, `pe_exit32.exe` (WoW64), `d3d9_smoke.exe` (DXVK + KosmicKrisp), and `d3d11_smoke.exe` (1-Hop DXMT -> Metal 4) all pass with zero lingering processes.
+  - Rung 1 MMMVP (**`Papers, Please`**, Steam AppID `239030`, x86_64 Unity IL2CPP): auto-routed to `dxmt_d3d11`, resolves `G:\PapersPlease_Data` without `Z:\` root exposure, initializes Direct3D 11.0 (`level 11.1`, Renderer `Apple M5`), and exits cleanly (`466.4 MB` peak RSS, `0` orphan processes).
+- **Governance & Contracts:** MIT license boundary, JSON Schema (2020-12) contracts (`contracts/*.schema.json`), Mach-O JIT entitlements, CI workflow, and 4-tier architecture specification suite.
