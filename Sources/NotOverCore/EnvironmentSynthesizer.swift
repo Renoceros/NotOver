@@ -179,7 +179,13 @@ public struct EnvironmentSynthesizer: Sendable {
             resolvedTargetExecutableURL = steamExeURL
             resolvedWindowsExecutablePath = "C:\\Program Files (x86)\\Steam\\steam.exe"
             resolvedWorkingDirectoryURL = steamExeURL.deletingLastPathComponent()
-            resolvedArguments = ["-nochatui", "-nofriendsui", "-cef-disable-gpu", "-applaunch", String(appId)] + resolvedArguments
+            resolvedArguments = ["-no-cef-sandbox", "-nochatui", "-nofriendsui", "-cef-disable-gpu", "-cef-disable-gpu-compositing", "-applaunch", String(appId)] + resolvedArguments
+            let existingOverrides = env["WINEDLLOVERRIDES"] ?? ""
+            if !existingOverrides.contains("gameoverlayrenderer") {
+                env["WINEDLLOVERRIDES"] = existingOverrides.isEmpty
+                    ? "gameoverlayrenderer,gameoverlayrenderer64="
+                    : "\(existingOverrides);gameoverlayrenderer,gameoverlayrenderer64="
+            }
         }
 
         return LaunchPlan(

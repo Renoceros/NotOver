@@ -95,5 +95,5 @@ Rather than attempting complex AAA DirectX 12 engines blindly on day one, `NotOv
 2. **Startup Overhead:** `NotOver` orchestration layer (`PE inspect` + `bottle verify` + `env synthesis` + `posix_spawn`) adds `<= 35 ms` wall-clock latency prior to `wine` process entry.
 3. **Privacy & Local-First Execution:** `0` analytics SDKs, `0` crash-reporting clouds, `0` unsolicited network requests. Network sockets open exclusively when the user explicitly triggers an Engine Bundle download from GitHub Releases or when a launched game itself uses networking.
 4. **Explicit Non-Goals:**
-   - Kernel-level Windows anti-cheat drivers (`vgk.sys`, kernel-enforced EAC/BattlEye) — architecturally impossible without a Windows kernel and out of scope.
+   - Kernel-level Windows anti-cheat drivers (`vgk.sys`, kernel-enforced EAC/BattlEye, Ricochet, GameGuard) — `NotOver` targets the same compatibility envelope as **Linux Proton** (if a game runs on Linux via Proton, that is what we aim to support); kernel anti-cheat titles are permanently out of scope and will not be supported.
    - Intel Mac (`x86_64` host) support — `NotOver` exclusively targets Apple Silicon (`arm64`) + Metal 4 (`KosmicKrisp` and `ARM64EC` require Apple Silicon).
