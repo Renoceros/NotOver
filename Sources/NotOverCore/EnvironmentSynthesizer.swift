@@ -179,7 +179,7 @@ public struct EnvironmentSynthesizer: Sendable {
             resolvedTargetExecutableURL = steamExeURL
             resolvedWindowsExecutablePath = "C:\\Program Files (x86)\\Steam\\steam.exe"
             resolvedWorkingDirectoryURL = steamExeURL.deletingLastPathComponent()
-            resolvedArguments = ["-nochatui", "-nofriendsui", "-applaunch", String(appId)] + resolvedArguments
+            resolvedArguments = ["-nochatui", "-nofriendsui", "-cef-disable-gpu", "-applaunch", String(appId)] + resolvedArguments
         }
 
         return LaunchPlan(
