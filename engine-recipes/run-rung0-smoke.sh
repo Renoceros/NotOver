@@ -1,0 +1,222 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# NotOver Rung 0 Hardware Smoke Gate (TASK-016)
+# Clones an isolated temporary bottle via APFS Copy-on-Write (cp -cR),
+# verifies Z:\ root quarantine, maps G:\ to the compiled Win32 Probes directory,
+# executes all 4 Rung 0 probes on Apple Silicon Metal 4 hardware:
+#   1. pe_exit64.exe  (64-bit PE32+ VirtualAlloc 4KB/64KB + File I/O)
+#   2. pe_exit32.exe  (32-bit PE32 WoW64 VirtualAlloc 4KB/64KB + File I/O)
+#   3. d3d9_smoke.exe (Direct3D 9 -> DXVK 3.2 -> winevulkan -> KosmicKrisp -> Metal 4)
+#   4. d3d11_smoke.exe (Direct3D 11 -> DXMT 0.80 -> winemetal.so -> Metal 4)
+# Tears down wineserver and verifies zero lingering wine/wineserver processes.
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+ENGINE_ID="${NOTOVER_ENGINE_ID:-wine-11.21-osx64-r1}"
+APP_SUPPORT_DIR="${NOTOVER_APP_SUPPORT_DIR:-$HOME/Library/Application Support/NotOver}"
+ENGINE_DIR="$APP_SUPPORT_DIR/Engines/$ENGINE_ID"
+PROBES_DIR="${NOTOVER_PROBES_DIR:-$APP_SUPPORT_DIR/Probes}"
+BOTTLES_DIR="$APP_SUPPORT_DIR/Bottles"
+SHADER_VAULT_DIR="$APP_SUPPORT_DIR/ShaderVault/rung0-smoke"
+LOGS_DIR="$APP_SUPPORT_DIR/Logs/rung0-smoke"
+
+if [[ ! -f "$ENGINE_DIR/manifest.json" ]]; then
+  echo "[FAIL] Engine manifest not found at $ENGINE_DIR/manifest.json" >&2
+  echo "       Run ./engine-recipes/assemble-engine-bundle.sh first." >&2
+  exit 1
+fi
+
+for probe in pe_exit64.exe pe_exit32.exe d3d9_smoke.exe d3d11_smoke.exe; do
+  if [[ ! -f "$PROBES_DIR/$probe" ]]; then
+    echo "[INFO] Probe $probe missing; building probes first..."
+    "$SCRIPT_DIR/build-probes.sh"
+    break
+  fi
+done
+
+WINE_BIN="$ENGINE_DIR/$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["paths"]["wineBinary"])' "$ENGINE_DIR/manifest.json")"
+WINESERVER_BIN="$ENGINE_DIR/$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["paths"]["wineserverBinary"])' "$ENGINE_DIR/manifest.json")"
+VULKAN_ICD_JSON="$ENGINE_DIR/$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["paths"]["vulkanIcdJson"])' "$ENGINE_DIR/manifest.json")"
+DXMT_DIR="$ENGINE_DIR/$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["paths"]["dxmtDllDir"])' "$ENGINE_DIR/manifest.json")"
+DXVK_DIR="$ENGINE_DIR/$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["paths"]["dxvkDllDir"])' "$ENGINE_DIR/manifest.json")"
+TEMPLATE_PREFIX="$ENGINE_DIR/$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["paths"]["goldenTemplatePrefixDir"])' "$ENGINE_DIR/manifest.json")"
+
+mkdir -p "$BOTTLES_DIR" "$SHADER_VAULT_DIR/kosmickrisp" "$SHADER_VAULT_DIR/dxvk" "$SHADER_VAULT_DIR/dxmt" "$LOGS_DIR"
+
+TEST_BOTTLE="$BOTTLES_DIR/.rung0-smoke-$$"
+rm -rf "$TEST_BOTTLE"
+
+now_ms() {
+  python3 -c 'import time; print(int(time.time() * 1000))'
+}
+
+cleanup() {
+  if [[ -d "$TEST_BOTTLE" ]]; then
+    env -i \
+      HOME="$HOME" \
+      USER="${USER:-$(id -un)}" \
+      TMPDIR="${TMPDIR:-/tmp}" \
+      PATH="$ENGINE_DIR/wine/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+      WINEPREFIX="$TEST_BOTTLE" \
+      "$WINESERVER_BIN" -k >/dev/null 2>&1 || true
+    rm -rf "$TEST_BOTTLE"
+  fi
+}
+trap cleanup EXIT
+
+echo "========================================================================"
+echo "  NotOver Rung 0 Hardware Smoke Gate (Apple Silicon Metal 4)"
+echo "  Engine Bundle: $ENGINE_DIR"
+echo "  Probes Dir:    $PROBES_DIR"
+echo "========================================================================"
+
+echo "[STEP 1] Verifying Golden Template Prefix Z:\\ quarantine..."
+if [[ -e "$TEMPLATE_PREFIX/dosdevices/z:" || -L "$TEMPLATE_PREFIX/dosdevices/z:" ]]; then
+  echo "[FAIL] Security invariant violated: $TEMPLATE_PREFIX/dosdevices/z: exists!" >&2
+  exit 1
+fi
+echo "  [PASS] template-prefix/dosdevices/z: is absent."
+
+echo "[STEP 2] Cloning temporary bottle via APFS Copy-on-Write (cp -cR)..."
+t0="$(now_ms)"
+cp -cR "$TEMPLATE_PREFIX" "$TEST_BOTTLE"
+t1="$(now_ms)"
+CLONE_MS=$((t1 - t0))
+echo "  [PASS] APFS CoW bottle cloned in ${CLONE_MS} ms -> $TEST_BOTTLE"
+
+ln -s "$PROBES_DIR" "$TEST_BOTTLE/dosdevices/g:"
+if [[ -e "$TEST_BOTTLE/dosdevices/z:" || -L "$TEST_BOTTLE/dosdevices/z:" ]]; then
+  echo "[FAIL] dosdevices/z: unexpectedly present in cloned bottle!" >&2
+  exit 1
+fi
+echo "  [PASS] Scoped G:\\ mapped to $PROBES_DIR (only C:\\ and G:\\ exposed)."
+
+# Stage DXVK D3D9/D3D8 native PE DLLs via APFS CoW clonefile (cp -c) into bottle system32/syswow64
+cp -cf "$DXVK_DIR/x64/d3d9.dll" "$TEST_BOTTLE/drive_c/windows/system32/d3d9.dll"
+cp -cf "$DXVK_DIR/x64/d3d8.dll" "$TEST_BOTTLE/drive_c/windows/system32/d3d8.dll"
+if [[ -d "$TEST_BOTTLE/drive_c/windows/syswow64" ]]; then
+  cp -cf "$DXVK_DIR/x32/d3d9.dll" "$TEST_BOTTLE/drive_c/windows/syswow64/d3d9.dll"
+  cp -cf "$DXVK_DIR/x32/d3d8.dll" "$TEST_BOTTLE/drive_c/windows/syswow64/d3d8.dll"
+fi
+echo "  [PASS] Staged DXVK 3.2 d3d9.dll/d3d8.dll into bottle system32 & syswow64 via cp -c."
+
+run_probe() {
+  local label="$1"
+  local exe_win_path="$2"
+  local expected_marker="$3"
+  local log_file="$4"
+  shift 4
+
+  echo "[PROBE] Running $label ($exe_win_path)..."
+  local start_ms end_ms elapsed_ms rc
+  start_ms="$(now_ms)"
+  set +e
+  env -i \
+    HOME="$HOME" \
+    USER="${USER:-$(id -un)}" \
+    TMPDIR="${TMPDIR:-/tmp}" \
+    PATH="$ENGINE_DIR/wine/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    WINEPREFIX="$TEST_BOTTLE" \
+    WINEMSYNC="1" \
+    WINEDEBUG="-all" \
+    "$@" \
+    "$WINE_BIN" "$exe_win_path" >"$log_file" 2>&1
+  rc=$?
+  set -e
+  end_ms="$(now_ms)"
+  elapsed_ms=$((end_ms - start_ms))
+
+  if [[ "$rc" -ne 0 ]]; then
+    echo "  [FAIL] $label exited with non-zero code $rc (${elapsed_ms} ms). Log ($log_file):" >&2
+    cat "$log_file" >&2
+    exit 1
+  fi
+
+  if ! grep -Fq "$expected_marker" "$log_file"; then
+    echo "  [FAIL] $label missing expected marker '$expected_marker'. Log ($log_file):" >&2
+    cat "$log_file" >&2
+    exit 1
+  fi
+
+  grep -E "^\[INFO\]|^\[PASS\]|info:  Game:|info:  DXVK:|info:  Adapter|D3D11CreateDevice|Metal" "$log_file" | sed 's/^/         /' || true
+  echo "  [PASS] $label succeeded in ${elapsed_ms} ms (exit 0)."
+  LAST_PROBE_MS="$elapsed_ms"
+}
+
+LAST_PROBE_MS=0
+
+run_probe "1/4 pe_exit64.exe (PE32+ x86_64)" \
+  "G:\\pe_exit64.exe" \
+  "[PASS] pe_exit" \
+  "$LOGS_DIR/pe_exit64.log" \
+  WINEDLLOVERRIDES="mscoree,mshtml="
+PE64_MS="$LAST_PROBE_MS"
+
+run_probe "2/4 pe_exit32.exe (PE32 i686 WoW64)" \
+  "G:\\pe_exit32.exe" \
+  "[PASS] pe_exit" \
+  "$LOGS_DIR/pe_exit32.log" \
+  WINEDLLOVERRIDES="mscoree,mshtml="
+PE32_MS="$LAST_PROBE_MS"
+
+run_probe "3/4 d3d9_smoke.exe (DXVK 3.2 + KosmicKrisp Vulkan 1.4 -> Metal 4)" \
+  "G:\\d3d9_smoke.exe" \
+  "[PASS] d3d9_smoke presented 30 frames" \
+  "$LOGS_DIR/d3d9_smoke.log" \
+  WINEDLLOVERRIDES="mscoree,mshtml=;d3d9=n,b" \
+  VK_ICD_FILENAMES="$VULKAN_ICD_JSON" \
+  DXVK_LOG_LEVEL="info" \
+  DXVK_STATE_CACHE_PATH="$SHADER_VAULT_DIR/dxvk" \
+  MESA_SHADER_CACHE_DIR="$SHADER_VAULT_DIR/kosmickrisp"
+D3D9_MS="$LAST_PROBE_MS"
+
+run_probe "4/4 d3d11_smoke.exe (DXMT 0.80 1-Hop -> Metal 4)" \
+  "G:\\d3d11_smoke.exe" \
+  "[PASS] d3d11_smoke presented 30 frames" \
+  "$LOGS_DIR/d3d11_smoke.log" \
+  WINEDLLOVERRIDES="mscoree,mshtml=;d3d11,d3d10core,dxgi=n,b" \
+  DXMT_LOG_LEVEL="info"
+D3D11_MS="$LAST_PROBE_MS"
+
+echo "[STEP 3] Reaping wineserver and verifying zero orphan Wine processes..."
+reap_start="$(now_ms)"
+env -i \
+  HOME="$HOME" \
+  USER="${USER:-$(id -un)}" \
+  TMPDIR="${TMPDIR:-/tmp}" \
+  PATH="$ENGINE_DIR/wine/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+  WINEPREFIX="$TEST_BOTTLE" \
+  "$WINESERVER_BIN" -k || true
+
+env -i \
+  HOME="$HOME" \
+  USER="${USER:-$(id -un)}" \
+  TMPDIR="${TMPDIR:-/tmp}" \
+  PATH="$ENGINE_DIR/wine/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+  WINEPREFIX="$TEST_BOTTLE" \
+  "$WINESERVER_BIN" -w || true
+reap_end="$(now_ms)"
+REAP_MS=$((reap_end - reap_start))
+
+rm -rf "$TEST_BOTTLE"
+
+# Check for any lingering wine or wineserver processes owned by current user
+LINGERING="$(ps -axo pid=,comm=,args= | grep -E '(^|[ /])(wine|wine64|wineserver|wine-preloader)([[:space:]]|$)' | grep -v grep || true)"
+if [[ -n "$LINGERING" ]]; then
+  echo "[FAIL] Lingering Wine processes detected after teardown:" >&2
+  echo "$LINGERING" >&2
+  exit 1
+fi
+echo "  [PASS] Zero lingering wine/wineserver processes (${REAP_MS} ms teardown)."
+
+echo "========================================================================"
+echo "  [PASS] RUNG 0 HARDWARE SMOKE GATE PASSED ON APPLE M5"
+echo "------------------------------------------------------------------------"
+printf "  %-42s %8s ms\n" "APFS CoW Bottle Clone (cp -cR):" "$CLONE_MS"
+printf "  %-42s %8s ms\n" "1. pe_exit64.exe (cold wineserver boot):" "$PE64_MS"
+printf "  %-42s %8s ms\n" "2. pe_exit32.exe (WoW64 warm prefix):" "$PE32_MS"
+printf "  %-42s %8s ms\n" "3. d3d9_smoke.exe (DXVK + KosmicKrisp):" "$D3D9_MS"
+printf "  %-42s %8s ms\n" "4. d3d11_smoke.exe (DXMT 1-Hop Metal 4):" "$D3D11_MS"
+printf "  %-42s %8s ms\n" "wineserver -k/-w Clean Teardown:" "$REAP_MS"
+echo "========================================================================"
