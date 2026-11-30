@@ -1,9 +1,574 @@
+import Darwin
 import Foundation
+import NotOverBridges
+import NotOverCore
 import NotOverModels
+import NotOverPE
+import NotOverRuntime
 
 @main
 struct NotOverCLIEntry {
     static func main() async {
-        print("notover bootstrap")
+        do {
+            try await runCLI(arguments: Array(CommandLine.arguments.dropFirst()))
+        } catch {
+            fputs("[ERROR] \(error.localizedDescription)\n", stderr)
+            Foundation.exit(1)
+        }
+    }
+
+    private static func runCLI(arguments: [String]) async throws {
+        guard let subcommand = arguments.first else {
+            printUsage()
+            return
+        }
+        let rest = Array(arguments.dropFirst())
+        let paths = AppPaths()
+        try paths.ensureDirectoriesExist()
+
+        switch subcommand {
+        case "help", "--help", "-h":
+            printUsage()
+        case "doctor":
+            try await runDoctor(args: rest, paths: paths)
+        case "inspect":
+            try await runInspect(args: rest, paths: paths)
+        case "engine":
+            try await runEngine(args: rest, paths: paths)
+        case "bottle":
+            try await runBottle(args: rest, paths: paths)
+        case "game":
+            try await runGame(args: rest, paths: paths)
+        case "run":
+            try await runLaunch(args: rest, paths: paths)
+        case "steam":
+            try await runSteam(args: rest, paths: paths)
+        default:
+            throw NotOverError.configurationInvalid(reason: "Unknown command '\(subcommand)'. Run 'notover help'.")
+        }
+    }
+
+    // MARK: - Usage
+
+    private static func printUsage() {
+        let text = """
+        NotOver — Zero-VM 100% Open-Source macOS Windows Game Orchestrator
+
+        USAGE:
+          notover doctor [--fix-signatures] [--entitlements <plist>]
+          notover inspect <path-to-exe> [--json]
+          notover engine list
+          notover bottle list
+          notover bottle create <name> [--engine <engine-id>] [--win win10|win11|win7]
+          notover bottle delete <bottle-uuid>
+          notover game list
+          notover game add --title <title> --exe <path> [--bottle <uuid>] [--steam-appid <id>] [--rung <0..5>]
+          notover game delete <game-uuid>
+          notover run <game-uuid-or-title> [--metal-hud] [--backend <id>] [--icd <id>] [--trace] [--timeout <sec>] [--record-benchmark] [-- <exe-args>...]
+          notover steam list
+          notover steam install <appid> [--qr | --user <username>] [--title <title>] [--rung <0..5>]
+          notover steam register-compat-tool
+        """
+        print(text)
+    }
+
+    // MARK: - Doctor
+
+    private static func runDoctor(args: [String], paths: AppPaths) async throws {
+        let fixSignatures = args.contains("--fix-signatures")
+        let customPlist = flagValue("--entitlements", in: args).map { URL(fileURLWithPath: $0) }
+
+        print("========================================================================")
+        print("  NotOver System & Runtime Doctor")
+        print("========================================================================")
+
+        let osVer = ProcessInfo.processInfo.operatingSystemVersionString
+        let pageSize = getpagesize()
+        #if arch(arm64)
+        let hostArch = "arm64"
+        #else
+        let hostArch = "non-arm64"
+        #endif
+        print("[HOST] macOS \(osVer) | arch=\(hostArch) | pageSize=\(pageSize) bytes")
+        print("[PATHS] Root: \(paths.rootURL.path)")
+
+        let registry = EngineRegistryActor(paths: paths)
+        let engines = try await registry.discoverEngines()
+        if engines.isEmpty {
+            print("[WARN] No FOSS Engine Bundles installed in \(paths.enginesDirURL.path)")
+        } else {
+            let verifier = CodesignVerifier()
+            for (manifest, rootURL) in engines {
+                let resolved = manifest.resolvedPaths(rootDirectory: rootURL)
+                print("[ENGINE] \(manifest.engineId) (\(manifest.translationProfile.rawValue))")
+                print("  Wine: \(manifest.components.wine.version) [\(manifest.components.wine.spdxLicense.rawValue)]")
+                print("  CPU Translator: \(manifest.components.cpuTranslator.name) \(manifest.components.cpuTranslator.version)")
+                print("  Vulkan ICD: \(manifest.components.vulkanDriver.name) \(manifest.components.vulkanDriver.version)")
+
+                if FileManager.default.fileExists(atPath: resolved.wineBinaryURL.path) {
+                    if fixSignatures, let plistURL = resolveEntitlementsPlist(explicit: customPlist) {
+                        try verifier.repairAdHocSignature(at: resolved.wineBinaryURL, entitlementsPlistURL: plistURL)
+                    }
+                    let inspection = try verifier.inspectBinary(at: resolved.wineBinaryURL)
+                    let missing = manifest.requiredEntitlements.filter { !inspection.grantedEntitlements.contains($0.rawValue) }
+                    if inspection.isSigned && missing.isEmpty && !inspection.hasQuarantineAttribute {
+                        print("  [PASS] Codesign & JIT entitlements verified on \(resolved.wineBinaryURL.lastPathComponent)")
+                    } else {
+                        print("  [WARN] Signature check: signed=\(inspection.isSigned) quarantine=\(inspection.hasQuarantineAttribute) missing=\(missing.map(\.rawValue))")
+                    }
+                } else {
+                    print("  [FAIL] Missing wine binary at \(resolved.wineBinaryURL.path)")
+                }
+
+                let zLink = resolved.goldenTemplatePrefixDirURL.appendingPathComponent("dosdevices/z:")
+                let hasZ = (try? FileManager.default.attributesOfItem(atPath: zLink.path)) != nil
+                print("  [TEMPLATE] exists=\(FileManager.default.fileExists(atPath: resolved.goldenTemplatePrefixDirURL.path)) z_quarantined=\(!hasZ)")
+            }
+        }
+
+        let steam = SteamIntegrationService()
+        let steamApps = (try? steam.discoverInstalledApps()) ?? []
+        print("[STEAM] Discovered \(steamApps.count) installed local Steam manifest(s).")
+        let depotTool = SteamDepotInstaller()
+        print("[DEPOT] Open-source DepotDownloader ready: \(depotTool.isToolInstalled())")
+    }
+
+    // MARK: - Inspect
+
+    private static func runInspect(args: [String], paths: AppPaths) async throws {
+        let positional = args.filter { !$0.hasPrefix("--") }
+        guard let exePath = positional.first else {
+            throw NotOverError.configurationInvalid(reason: "Usage: notover inspect <path-to-exe> [--json]")
+        }
+        let emitJson = args.contains("--json")
+        let url = URL(fileURLWithPath: exePath).standardizedFileURL
+
+        let inspector = PEBinaryInspector()
+        let metadata = try inspector.inspect(executableURL: url, scanCompanionDirectory: true)
+
+        if emitJson {
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try enc.encode(metadata)
+            print(String(decoding: data, as: UTF8.self))
+            return
+        }
+
+        print("[PE INSPECT] \(url.path)")
+        print("  Machine:            \(metadata.machine.rawValue) (64-bit: \(metadata.is64Bit))")
+        print("  Subsystem:          \(metadata.subsystem.rawValue)")
+        print("  Section Alignment:  \(metadata.sectionAlignmentBytes) bytes")
+        print("  Graphics APIs:      \(metadata.importedGraphicsApis.map(\.rawValue).joined(separator: ", "))")
+        print("  Runtime Tags:       \(metadata.detectedRuntimeTags.map(\.rawValue).joined(separator: ", "))")
+
+        let registry = EngineRegistryActor(paths: paths)
+        if let (engine, _) = try? await registry.defaultEngine() {
+            let route = GraphicsRouter().resolveRoute(for: metadata, engine: engine)
+            print("  Auto Graphics Route: \(route.backend.rawValue) (ICD: \(route.vulkanIcd.rawValue)) via \(engine.engineId)")
+        }
+    }
+
+    // MARK: - Engine
+
+    private static func runEngine(args: [String], paths: AppPaths) async throws {
+        guard args.first == "list" || args.isEmpty else {
+            throw NotOverError.configurationInvalid(reason: "Usage: notover engine list")
+        }
+        let registry = EngineRegistryActor(paths: paths)
+        let engines = try await registry.discoverEngines()
+        if engines.isEmpty {
+            print("[EMPTY] No engines installed under \(paths.enginesDirURL.path)")
+            return
+        }
+        for (manifest, rootURL) in engines {
+            print("\(manifest.engineId) | profile=\(manifest.translationProfile.rawValue) | version=\(manifest.version) | path=\(rootURL.path)")
+        }
+    }
+
+    // MARK: - Bottle
+
+    private static func runBottle(args: [String], paths: AppPaths) async throws {
+        let sub = args.first ?? "list"
+        let service = BottleCloneService(paths: paths)
+
+        switch sub {
+        case "list":
+            let bottles = try service.listBottles()
+            if bottles.isEmpty {
+                print("[EMPTY] No bottles provisioned.")
+                return
+            }
+            for b in bottles {
+                print("\(b.bottleId.uuidString) | \(b.displayName) | engine=\(b.engineId) | win=\(b.windowsVersion.rawValue) | sync=\(b.syncPrimitive.rawValue)")
+            }
+
+        case "create":
+            let rest = Array(args.dropFirst())
+            guard let name = rest.first(where: { !$0.hasPrefix("--") }) else {
+                throw NotOverError.configurationInvalid(reason: "Usage: notover bottle create <name> [--engine <id>] [--win win10|win11|win7]")
+            }
+            let engineIdOpt = flagValue("--engine", in: rest)
+            let winRaw = flagValue("--win", in: rest) ?? "win10"
+            guard let winVer = WindowsVersion(rawValue: winRaw) else {
+                throw NotOverError.configurationInvalid(reason: "Invalid Windows version '\(winRaw)'")
+            }
+
+            let registry = EngineRegistryActor(paths: paths)
+            let (engine, engineRoot) = try await (engineIdOpt != nil
+                ? registry.engine(id: engineIdOpt!)
+                : registry.defaultEngine())
+
+            let started = ContinuousClock.now
+            let created = try service.createBottle(
+                displayName: name,
+                engine: engine,
+                engineRootURL: engineRoot,
+                windowsVersion: winVer
+            )
+            let elapsedMs = started.duration(to: ContinuousClock.now).components.attoseconds / 1_000_000_000_000_000
+            print("[CREATED] Bottle '\(created.config.displayName)' (\(created.config.bottleId.uuidString)) in \(elapsedMs)ms via APFS CoW")
+
+        case "delete":
+            guard args.count >= 2, let id = UUID(uuidString: args[1]) else {
+                throw NotOverError.configurationInvalid(reason: "Usage: notover bottle delete <bottle-uuid>")
+            }
+            try service.deleteBottle(id: id)
+            print("[DELETED] Bottle \(id.uuidString)")
+
+        default:
+            throw NotOverError.configurationInvalid(reason: "Unknown bottle command '\(sub)'")
+        }
+    }
+
+    // MARK: - Game
+
+    private static func runGame(args: [String], paths: AppPaths) async throws {
+        let sub = args.first ?? "list"
+        let store = GameCatalogStore(paths: paths)
+
+        switch sub {
+        case "list":
+            let games = try await store.listGames()
+            if games.isEmpty {
+                print("[EMPTY] No game profiles registered.")
+                return
+            }
+            for g in games {
+                let verdict = g.latestBenchmark?.status?.rawValue ?? "untested"
+                print("\(g.gameId.uuidString) | [Rung \(g.ladderRung)] \(g.title) | arch=\(g.peMetadata.machine.rawValue) | route=\(g.graphicsRoute.backend.rawValue) | status=\(verdict)")
+            }
+
+        case "add":
+            let rest = Array(args.dropFirst())
+            guard let exeRaw = flagValue("--exe", in: rest) else {
+                throw NotOverError.configurationInvalid(reason: "Missing --exe <path>")
+            }
+            let exeURL = URL(fileURLWithPath: exeRaw).standardizedFileURL
+            let title = flagValue("--title", in: rest) ?? exeURL.deletingPathExtension().lastPathComponent
+            let rung = flagValue("--rung", in: rest).flatMap(Int.init) ?? 1
+            let steamAppId = flagValue("--steam-appid", in: rest).flatMap(Int.init)
+            let bottleIdOpt = flagValue("--bottle", in: rest).flatMap(UUID.init(uuidString:))
+
+            let metadata = try PEBinaryInspector().inspect(executableURL: exeURL, scanCompanionDirectory: true)
+            let registry = EngineRegistryActor(paths: paths)
+            let (engine, engineRoot) = try await registry.defaultEngine()
+            let bottleService = BottleCloneService(paths: paths)
+
+            let bottleConfig: BottleConfig
+            if let explicitBottleId = bottleIdOpt {
+                let loaded = try bottleService.loadBottle(id: explicitBottleId)
+                try bottleService.configureGameDriveMapping(
+                    prefixURL: loaded.prefixURL,
+                    driveLetter: "g:",
+                    targetDirectoryURL: exeURL.deletingLastPathComponent()
+                )
+                var updated = loaded.config
+                var mappings = updated.driveMappings ?? [:]
+                mappings["g:"] = exeURL.deletingLastPathComponent().path
+                updated.driveMappings = mappings
+                try bottleService.saveBottle(updated)
+                bottleConfig = updated
+            } else {
+                let created = try bottleService.createBottle(
+                    displayName: "\(title) Bottle",
+                    engine: engine,
+                    engineRootURL: engineRoot,
+                    gameDirectoryToMap: exeURL.deletingLastPathComponent()
+                )
+                bottleConfig = created.config
+            }
+
+            let route = GraphicsRouter().resolveRoute(for: metadata, engine: engine)
+            let steamSpec: SteamIntegration
+            if let steamAppId {
+                steamSpec = SteamIntegration(mode: .appidFileOnly, steamAppId: steamAppId)
+            } else {
+                steamSpec = SteamIntegration(mode: .none)
+            }
+
+            let profile = GameProfile(
+                title: title,
+                bottleId: bottleConfig.bottleId,
+                executablePath: exeURL.path,
+                workingDirectory: exeURL.deletingLastPathComponent().path,
+                ladderRung: rung,
+                peMetadata: metadata,
+                graphicsRoute: route,
+                steamIntegration: steamSpec
+            )
+            try await store.saveGame(profile)
+            print("[ADDED] '\(profile.title)' id=\(profile.gameId.uuidString) bottle=\(bottleConfig.bottleId.uuidString) route=\(route.backend.rawValue)")
+
+        case "delete":
+            guard args.count >= 2, let id = UUID(uuidString: args[1]) else {
+                throw NotOverError.configurationInvalid(reason: "Usage: notover game delete <game-uuid>")
+            }
+            try await store.deleteGame(id: id)
+            print("[DELETED] Game \(id.uuidString)")
+
+        default:
+            throw NotOverError.configurationInvalid(reason: "Unknown game command '\(sub)'")
+        }
+    }
+
+    // MARK: - Launch
+
+    private static func runLaunch(args: [String], paths: AppPaths) async throws {
+        var cliArgs = args
+        var passThroughArgs: [String] = []
+        if let dashDashIdx = args.firstIndex(of: "--") {
+            cliArgs = Array(args[..<dashDashIdx])
+            passThroughArgs = Array(args[(dashDashIdx + 1)...])
+        }
+
+        guard let query = cliArgs.first(where: { !$0.hasPrefix("--") }) else {
+            throw NotOverError.configurationInvalid(reason: "Usage: notover run <game-uuid-or-title> [options]")
+        }
+
+        let store = GameCatalogStore(paths: paths)
+        let games = try await store.listGames()
+        let matchedGame: GameProfile
+        if let uuid = UUID(uuidString: query), let exact = games.first(where: { $0.gameId == uuid }) {
+            matchedGame = exact
+        } else if let byTitle = games.first(where: { $0.title.localizedCaseInsensitiveContains(query) }) {
+            matchedGame = byTitle
+        } else {
+            throw NotOverError.configurationInvalid(reason: "No registered game matching '\(query)'")
+        }
+
+        var effectiveGame = matchedGame
+        if cliArgs.contains("--metal-hud") {
+            effectiveGame.graphicsRoute.metalHudEnabled = true
+        }
+        if let rawBackend = flagValue("--backend", in: cliArgs) {
+            guard let backend = GraphicsBackend(rawValue: rawBackend) else {
+                throw NotOverError.configurationInvalid(reason: "Unknown backend '\(rawBackend)'")
+            }
+            effectiveGame.graphicsRoute.selectionMode = .manualOverride
+            effectiveGame.graphicsRoute.backend = backend
+        }
+        if let rawIcd = flagValue("--icd", in: cliArgs) {
+            guard let icd = VulkanICDChoice(rawValue: rawIcd) else {
+                throw NotOverError.configurationInvalid(reason: "Unknown ICD '\(rawIcd)'")
+            }
+            effectiveGame.graphicsRoute.selectionMode = .manualOverride
+            effectiveGame.graphicsRoute.vulkanIcd = icd
+        }
+        if !passThroughArgs.isEmpty {
+            effectiveGame.launchArguments = (effectiveGame.launchArguments ?? []) + passThroughArgs
+        }
+
+        let traceLogs = cliArgs.contains("--trace")
+        let recordBenchmark = cliArgs.contains("--record-benchmark")
+        let timeoutSec = flagValue("--timeout", in: cliArgs).flatMap(Double.init)
+
+        let bottleService = BottleCloneService(paths: paths)
+        var (bottle, _, prefixURL) = try bottleService.loadBottle(id: effectiveGame.bottleId)
+
+        // Ensure scoped G: mapping covers the game's host folder when outside prefix
+        let exeURL = URL(fileURLWithPath: effectiveGame.executablePath).standardizedFileURL
+        if !exeURL.path.hasPrefix(prefixURL.path) {
+            let exeDir = exeURL.deletingLastPathComponent()
+            try bottleService.configureGameDriveMapping(
+                prefixURL: prefixURL,
+                driveLetter: "g:",
+                targetDirectoryURL: exeDir
+            )
+            var mappings = bottle.driveMappings ?? [:]
+            mappings["g:"] = exeDir.path
+            bottle.driveMappings = mappings
+        }
+
+        let registry = EngineRegistryActor(paths: paths)
+        let (engine, engineRootURL) = try await registry.engine(id: bottle.engineId)
+
+        var plan = try EnvironmentSynthesizer(paths: paths).synthesizeLaunchPlan(
+            game: effectiveGame,
+            bottle: bottle,
+            prefixURL: prefixURL,
+            engine: engine,
+            engineRootURL: engineRootURL
+        )
+        if traceLogs {
+            plan.environment["WINEDEBUG"] = "+err,+warn"
+        }
+
+        let timestamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let slug = effectiveGame.title
+            .lowercased()
+            .replacingOccurrences(of: " ", with: "-")
+            .filter { $0.isLetter || $0.isNumber || $0 == "-" }
+        let logURL = paths.logsDirURL.appendingPathComponent("\(timestamp)-\(slug).log")
+        let logBuffer = LogRingBuffer(capacity: 4000, logFileURL: logURL)
+
+        let streamTask: Task<Void, Never>? = traceLogs ? Task {
+            for await entry in await logBuffer.subscribe() {
+                print("[\(entry.source.rawValue.uppercased())] \(entry.line)")
+            }
+        } : nil
+
+        print("[LAUNCH] '\(effectiveGame.title)' via \(engine.engineId) | route=\(plan.graphicsRoute.backend.rawValue) | icd=\(plan.graphicsRoute.vulkanIcd.rawValue)")
+        let supervisor = WineProcessSupervisor()
+        let summary = try await supervisor.execute(
+            plan: plan,
+            logBuffer: logBuffer,
+            timeoutSeconds: timeoutSec
+        )
+        _ = await streamTask?.value
+
+        print("[SUMMARY] exit=\(summary.exitCode) duration=\(summary.wallClockDurationMs)ms peakFootprint=\(String(format: "%.1f", summary.peakFootprintMb))MB cleanReap=\(summary.reaperCleanShutdown)")
+        if let savedLog = summary.logFileURL {
+            print("[LOG] \(savedLog.path)")
+        }
+
+        if recordBenchmark {
+            var updated = matchedGame
+            updated.latestBenchmark = BenchmarkRecord(
+                recordedAtUtc: ISO8601DateFormatter().string(from: Date()),
+                coldLaunchMs: summary.wallClockDurationMs,
+                peakRssMb: summary.peakFootprintMb,
+                cleanShutdownVerified: summary.reaperCleanShutdown,
+                status: (summary.exitCode == 0 && summary.reaperCleanShutdown) ? .verifiedGold : .crashes
+            )
+            try await store.saveGame(updated)
+        }
+
+        if summary.exitCode != 0 {
+            Foundation.exit(summary.exitCode)
+        }
+    }
+
+    // MARK: - Steam
+
+    private static func runSteam(args: [String], paths: AppPaths) async throws {
+        let sub = args.first ?? "list"
+        let service = SteamIntegrationService()
+
+        switch sub {
+        case "list":
+            let apps = try service.discoverInstalledApps()
+            for app in apps {
+                print("AppID \(app.appId) | \(app.name) | winExes=\(app.windowsExecutables.count) | path=\(app.installDirectoryURL.path)")
+            }
+
+        case "register-compat-tool":
+            let selfExe = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
+            let dir = try service.registerCompatibilityTool(notoverExecutableURL: selfExe)
+            print("[REGISTERED] Steam compatibility tool manifest written to \(dir.path)")
+
+        case "install":
+            let rest = Array(args.dropFirst())
+            guard let appIdStr = rest.first(where: { !$0.hasPrefix("--") }),
+                  let appId = Int(appIdStr) else {
+                throw NotOverError.configurationInvalid(reason: "Usage: notover steam install <appid> [--qr | --user <username>]")
+            }
+
+            let authMode: SteamDepotAuthMode
+            if let username = flagValue("--user", in: rest) {
+                authMode = .usernameCached(username)
+            } else if rest.contains("--qr") {
+                authMode = .qrCode
+            } else {
+                authMode = .qrCode
+            }
+
+            let destDir = paths.rootURL
+                .appendingPathComponent("Games", isDirectory: true)
+                .appendingPathComponent("steam-\(appId)", isDirectory: true)
+            let logBuffer = LogRingBuffer(capacity: 2000)
+            let printer = Task {
+                for await entry in await logBuffer.subscribe() {
+                    print(entry.line)
+                }
+            }
+
+            let installer = SteamDepotInstaller()
+            let exes = try await installer.downloadWindowsDepot(
+                appId: appId,
+                destinationDirectoryURL: destDir,
+                authMode: authMode,
+                logBuffer: logBuffer
+            )
+            _ = await printer.value
+
+            guard let primaryExe = selectPrimaryExecutable(from: exes) else {
+                print("[DOWNLOADED] Depot stored in \(destDir.path), but no .exe was detected.")
+                return
+            }
+
+            let title = flagValue("--title", in: rest) ?? primaryExe.deletingPathExtension().lastPathComponent
+            let rung = flagValue("--rung", in: rest).flatMap(Int.init) ?? 1
+            try await runGame(
+                args: [
+                    "add",
+                    "--title", title,
+                    "--exe", primaryExe.path,
+                    "--steam-appid", String(appId),
+                    "--rung", String(rung)
+                ],
+                paths: paths
+            )
+
+        default:
+            throw NotOverError.configurationInvalid(reason: "Unknown steam subcommand '\(sub)'")
+        }
+    }
+
+    // MARK: - Helpers
+
+    private static func flagValue(_ flag: String, in args: [String]) -> String? {
+        guard let idx = args.firstIndex(of: flag), idx + 1 < args.count else {
+            return nil
+        }
+        return args[idx + 1]
+    }
+
+    private static func selectPrimaryExecutable(from candidates: [URL]) -> URL? {
+        let filtered = candidates.filter { url in
+            let lower = url.lastPathComponent.lowercased()
+            return !lower.contains("unins")
+                && !lower.contains("crash")
+                && !lower.contains("vc_redist")
+                && !lower.contains("dxsetup")
+                && !lower.contains("unitycrashhandler")
+        }
+        return filtered.first ?? candidates.first
+    }
+
+    private static func resolveEntitlementsPlist(explicit: URL?) -> URL? {
+        if let explicit, FileManager.default.fileExists(atPath: explicit.path) {
+            return explicit
+        }
+        let cwdCandidate = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("contracts/entitlements.RuntimeHost.plist")
+        if FileManager.default.fileExists(atPath: cwdCandidate.path) {
+            return cwdCandidate
+        }
+        let bundleCandidate = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Resources/entitlements.RuntimeHost.plist")
+        if FileManager.default.fileExists(atPath: bundleCandidate.path) {
+            return bundleCandidate
+        }
+        return nil
     }
 }

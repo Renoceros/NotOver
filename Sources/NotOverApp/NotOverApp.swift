@@ -1,11 +1,256 @@
+import AppKit
 import SwiftUI
 import NotOverModels
 
 @main
 struct NotOverApplication: App {
+    @State private var store = AppStore()
+
     var body: some Scene {
-        WindowGroup("NotOver") {
-            Text("NotOver")
+        WindowGroup("NotOver — Zero-VM FOSS Game Orchestrator") {
+            RootWorkspaceView(store: store)
+                .frame(minWidth: 980, minHeight: 640)
+                .task {
+                    await store.reloadAll()
+                }
         }
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Refresh Catalog & Engines") {
+                    Task { await store.reloadAll() }
+                }
+                .keyboardShortcut("r", modifiers: [.command])
+            }
+        }
+    }
+}
+
+struct RootWorkspaceView: View {
+    @Bindable var store: AppStore
+    @State private var showAddLocalSheet = false
+    @State private var showSteamDepotSheet = false
+
+    var body: some View {
+        NavigationSplitView {
+            SidebarLibraryView(
+                store: store,
+                onAddLocal: { showAddLocalSheet = true },
+                onAddSteamDepot: { showSteamDepotSheet = true }
+            )
+            .navigationSplitViewColumnWidth(min: 250, ideal: 280, max: 340)
+        } detail: {
+            VStack(spacing: 0) {
+                StatusBannerStrip(store: store)
+
+                if let game = store.selectedGame {
+                    GameInspectorView(store: store, game: game)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    EmptyLibraryStateView(
+                        hasEngine: !store.engines.isEmpty,
+                        onAddLocal: { showAddLocalSheet = true },
+                        onInstallPicoPark: {
+                            store.installSteamWindowsDepot(
+                                appId: 461040,
+                                title: "PICO PARK: Classic Edition",
+                                ladderRung: 1
+                            )
+                        }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+
+                Divider()
+                LiveConsoleDrawer(store: store)
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    showAddLocalSheet = true
+                } label: {
+                    Label("Add Windows .exe", systemImage: "plus.app")
+                }
+
+                Button {
+                    showSteamDepotSheet = true
+                } label: {
+                    Label("Install Steam Depot", systemImage: "arrow.down.circle")
+                }
+
+                Button {
+                    store.isConsoleExpanded.toggle()
+                } label: {
+                    Label("Console", systemImage: "terminal")
+                }
+
+                Button {
+                    Task { await store.reloadAll() }
+                } label: {
+                    Label("Reload", systemImage: "arrow.clockwise")
+                }
+            }
+        }
+        .sheet(isPresented: $showAddLocalSheet) {
+            AddLocalExecutableSheet(store: store)
+        }
+        .sheet(isPresented: $showSteamDepotSheet) {
+            InstallSteamDepotSheet(store: store)
+        }
+    }
+}
+
+struct SidebarLibraryView: View {
+    @Bindable var store: AppStore
+    let onAddLocal: () -> Void
+    let onAddSteamDepot: () -> Void
+
+    var body: some View {
+        List(selection: $store.selectedGameId) {
+            Section("Windows Games (\(store.games.count))") {
+                if store.games.isEmpty {
+                    Text("No games added yet")
+                        .foregroundStyle(.secondary)
+                        .font(.callout)
+                } else {
+                    ForEach(store.games) { game in
+                        HStack(spacing: 8) {
+                            Text("[R\(game.ladderRung)]")
+                                .font(.caption.monospaced().bold())
+                                .foregroundStyle(.secondary)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(game.title)
+                                    .font(.body.weight(.medium))
+                                    .lineLimit(1)
+                                Text("\(game.peMetadata.machine.rawValue) · \(game.graphicsRoute.backend.rawValue)")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer()
+
+                            if store.runningGameIds.contains(game.gameId) {
+                                Text("ACTIVE")
+                                    .font(.caption2.monospaced().bold())
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.green.opacity(0.2), in: Capsule())
+                                    .foregroundStyle(.green)
+                            }
+                        }
+                        .tag(game.gameId)
+                    }
+                }
+            }
+
+            Section("FOSS Engines (\(store.engines.count))") {
+                if store.engines.isEmpty {
+                    Text("No Engine Bundles found")
+                        .foregroundStyle(.orange)
+                        .font(.caption)
+                } else {
+                    ForEach(store.engines) { item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.manifest.engineId)
+                                .font(.caption.monospaced().bold())
+                            Text("Wine \(item.manifest.components.wine.version) · \(item.manifest.translationProfile.rawValue)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+
+            Section("APFS Bottles (\(store.bottles.count))") {
+                ForEach(store.bottles) { bottle in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(bottle.displayName)
+                            .font(.caption.weight(.medium))
+                        Text("\(bottle.windowsVersion.rawValue) · \(bottle.syncPrimitive.rawValue) · Vault: \(bottle.shaderVaultEnabled ? "ON" : "OFF")")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+    }
+}
+
+struct StatusBannerStrip: View {
+    let store: AppStore
+
+    var body: some View {
+        if let error = store.errorMessage {
+            HStack {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                Text(error)
+                    .font(.caption.monospaced())
+                Spacer()
+                Button("Dismiss") {
+                    store.errorMessage = nil
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.red.opacity(0.12))
+        } else if let status = store.statusMessage {
+            HStack {
+                Image(systemName: "checkmark.circle")
+                    .foregroundStyle(.secondary)
+                Text(status)
+                    .font(.caption.monospaced())
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Color.primary.opacity(0.04))
+        }
+    }
+}
+
+struct EmptyLibraryStateView: View {
+    let hasEngine: Bool
+    let onAddLocal: () -> Void
+    let onInstallPicoPark: () -> Void
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "cpu")
+                .font(.system(size: 42))
+                .foregroundStyle(.secondary)
+
+            Text("NotOver Zero-VM Orchestrator")
+                .font(.title2.bold())
+
+            Text("Run unmodified Windows games in a single native macOS arm64 process via open-source translation layers (Wine + FEX-darwin + DXMT + KosmicKrisp).")
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: 520)
+
+            if !hasEngine {
+                Text("[NOTICE] Assemble or install an open-source Engine Bundle in ~/Library/Application Support/NotOver/Engines/ first.")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.orange)
+            }
+
+            HStack(spacing: 12) {
+                Button("Add Local Windows .exe") {
+                    onAddLocal()
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button("Fetch Rung 1 MMMVP: PICO PARK Classic (Steam QR)") {
+                    onInstallPicoPark()
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .padding(32)
     }
 }

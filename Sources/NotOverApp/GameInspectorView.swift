@@ -1,0 +1,251 @@
+import SwiftUI
+import NotOverModels
+
+struct GameInspectorView: View {
+    @Bindable var store: AppStore
+    let game: GameProfile
+    @State private var showEnvPreview = false
+
+    private var isRunning: Bool {
+        store.runningGameIds.contains(game.gameId)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                headerSection
+                Divider()
+                graphicsRoutingSection
+                peTelemetrySection
+                benchmarkSection
+                environmentPreviewSection
+            }
+            .padding(24)
+        }
+    }
+
+    private var headerSection: some View {
+        HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text("[RUNG \(game.ladderRung)]")
+                        .font(.caption.monospaced().bold())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
+
+                    Text(game.title)
+                        .font(.title.bold())
+                }
+
+                Text(game.executablePath)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+
+                if let sample = store.liveTelemetry[game.gameId] {
+                    Text(
+                        String(
+                            format: "[LIVE] PID %d · Footprint %.1f MB (Peak %.1f MB) · Elapsed %.0fs",
+                            sample.pid,
+                            sample.physicalFootprintMb,
+                            sample.peakPhysicalFootprintMb,
+                            sample.elapsedSeconds
+                        )
+                    )
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.green)
+                }
+            }
+
+            Spacer()
+
+            HStack(spacing: 10) {
+                if isRunning {
+                    Button(role: .destructive) {
+                        store.stopGame(game)
+                    } label: {
+                        Label("Stop & Reap", systemImage: "stop.fill")
+                            .padding(.horizontal, 8)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                } else {
+                    Button {
+                        store.launchGame(game)
+                    } label: {
+                        Label("Launch", systemImage: "play.fill")
+                            .padding(.horizontal, 12)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(store.engines.isEmpty)
+                }
+
+                Button(role: .destructive) {
+                    Task { await store.deleteGame(game, alsoDeleteBottle: true) }
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .help("Delete profile and APFS bottle")
+                .disabled(isRunning)
+            }
+        }
+    }
+
+    private var graphicsRoutingSection: some View {
+        GroupBox("Graphics Translation & Metal 4 Routing") {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 20) {
+                    Picker(
+                        "Backend",
+                        selection: Binding(
+                            get: { game.graphicsRoute.backend },
+                            set: { newBackend in
+                                var updated = game
+                                updated.graphicsRoute.selectionMode = .manualOverride
+                                updated.graphicsRoute.backend = newBackend
+                                if newBackend == .dxmtD3d11 || newBackend == .d9mtD3d9 || newBackend == .gdiSoftware {
+                                    updated.graphicsRoute.vulkanIcd = .none
+                                } else if updated.graphicsRoute.vulkanIcd == .none {
+                                    updated.graphicsRoute.vulkanIcd = .kosmickrisp
+                                }
+                                Task { await store.updateGame(updated) }
+                            }
+                        )
+                    ) {
+                        ForEach(GraphicsBackend.allCases, id: \.self) { backend in
+                            Text(backend.displayLabel).tag(backend)
+                        }
+                    }
+                    .frame(maxWidth: 380)
+
+                    Picker(
+                        "Vulkan ICD",
+                        selection: Binding(
+                            get: { game.graphicsRoute.vulkanIcd },
+                            set: { newIcd in
+                                var updated = game
+                                updated.graphicsRoute.selectionMode = .manualOverride
+                                updated.graphicsRoute.vulkanIcd = newIcd
+                                Task { await store.updateGame(updated) }
+                            }
+                        )
+                    ) {
+                        ForEach(VulkanICDChoice.allCases, id: \.self) { icd in
+                            Text(icd.rawValue).tag(icd)
+                        }
+                    }
+                    .frame(maxWidth: 220)
+
+                    Toggle(
+                        "Metal HUD",
+                        isOn: Binding(
+                            get: { game.graphicsRoute.metalHudEnabled },
+                            set: { enabled in
+                                var updated = game
+                                updated.graphicsRoute.metalHudEnabled = enabled
+                                Task { await store.updateGame(updated) }
+                            }
+                        )
+                    )
+                }
+
+                Text("Selection Mode: \(game.graphicsRoute.selectionMode.rawValue)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            .padding(8)
+        }
+    }
+
+    private var peTelemetrySection: some View {
+        GroupBox("Static PE Binary Telemetry (NotOverPE)") {
+            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
+                GridRow {
+                    Text("PE Architecture:")
+                        .foregroundStyle(.secondary)
+                    Text("\(game.peMetadata.machine.rawValue) (64-bit: \(game.peMetadata.is64Bit ? "true" : "false"))")
+                        .font(.body.monospaced())
+                }
+                GridRow {
+                    Text("Subsystem & Alignment:")
+                        .foregroundStyle(.secondary)
+                    Text("\(game.peMetadata.subsystem.rawValue) · \(game.peMetadata.sectionAlignmentBytes) bytes")
+                        .font(.body.monospaced())
+                }
+                GridRow {
+                    Text("Imported Graphics APIs:")
+                        .foregroundStyle(.secondary)
+                    Text(game.peMetadata.importedGraphicsApis.map(\.rawValue).joined(separator: ", "))
+                        .font(.body.monospaced())
+                }
+                GridRow {
+                    Text("Detected Runtime Tags:")
+                        .foregroundStyle(.secondary)
+                    Text(game.peMetadata.detectedRuntimeTags.map(\.rawValue).joined(separator: ", "))
+                        .font(.body.monospaced())
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(8)
+        }
+    }
+
+    private var benchmarkSection: some View {
+        GroupBox("Latest Hardware Telemetry Benchmark") {
+            if let bench = game.latestBenchmark {
+                HStack(spacing: 28) {
+                    metricItem(label: "Verdict", value: bench.status?.rawValue ?? "untested")
+                    metricItem(label: "Run Duration", value: bench.coldLaunchMs.map { "\($0) ms" } ?? "—")
+                    metricItem(
+                        label: "Peak Unified RAM",
+                        value: bench.peakRssMb.map { String(format: "%.1f MB", $0) } ?? "—"
+                    )
+                    metricItem(
+                        label: "Zero-Orphan Reap",
+                        value: bench.cleanShutdownVerified.map { $0 ? "[PASS]" : "[FAIL]" } ?? "—"
+                    )
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+            } else {
+                Text("No run recorded yet. Launch the executable to capture Mach unified-memory and reaper metrics.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+            }
+        }
+    }
+
+    private var environmentPreviewSection: some View {
+        DisclosureGroup("Deterministic Launch Environment Contract", isExpanded: $showEnvPreview) {
+            if let plan = store.synthesizePreviewPlan(for: game) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(plan.environment.keys.sorted(), id: \.self) { key in
+                        Text("\(key)=\(plan.environment[key] ?? "")")
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+                .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+            } else {
+                Text("Assigned Engine or Bottle unavailable.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func metricItem(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.headline.monospaced())
+        }
+    }
+}

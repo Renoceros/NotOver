@@ -1,0 +1,318 @@
+import Foundation
+import Observation
+import NotOverBridges
+import NotOverCore
+import NotOverModels
+import NotOverPE
+import NotOverRuntime
+
+@MainActor
+@Observable
+public final class AppStore {
+    public struct DiscoveredEngineItem: Identifiable, Sendable, Equatable {
+        public let manifest: EngineManifest
+        public let rootURL: URL
+        public var id: String { manifest.engineId }
+    }
+
+    public let paths: AppPaths
+    private let engineRegistry: EngineRegistryActor
+    private let bottleService: BottleCloneService
+    private let gameStore: GameCatalogStore
+    private let supervisor: WineProcessSupervisor
+    private let peInspector = PEBinaryInspector()
+    private let graphicsRouter = GraphicsRouter()
+    private let steamService = SteamIntegrationService()
+
+    public var games: [GameProfile] = []
+    public var bottles: [BottleConfig] = []
+    public var engines: [DiscoveredEngineItem] = []
+    public var steamApps: [InstalledSteamApp] = []
+
+    public var selectedGameId: UUID?
+    public var runningGameIds: Set<UUID> = []
+    public var liveTelemetry: [UUID: ProcessTelemetrySnapshot] = [:]
+    public var consoleEntries: [LogEntry] = []
+    public var isConsoleExpanded: Bool = true
+    public var isBusy: Bool = false
+    public var statusMessage: String?
+    public var errorMessage: String?
+
+    public init(paths: AppPaths = AppPaths()) {
+        self.paths = paths
+        self.engineRegistry = EngineRegistryActor(paths: paths)
+        self.bottleService = BottleCloneService(paths: paths)
+        self.gameStore = GameCatalogStore(paths: paths)
+        self.supervisor = WineProcessSupervisor()
+    }
+
+    public var selectedGame: GameProfile? {
+        guard let selectedGameId else { return games.first }
+        return games.first(where: { $0.gameId == selectedGameId }) ?? games.first
+    }
+
+    public func reloadAll() async {
+        do {
+            try paths.ensureDirectoriesExist()
+            let discovered = try await engineRegistry.discoverEngines()
+            self.engines = discovered.map { DiscoveredEngineItem(manifest: $0.manifest, rootURL: $0.rootURL) }
+            self.bottles = try bottleService.listBottles()
+            self.games = try await gameStore.listGames()
+            self.steamApps = (try? steamService.discoverInstalledApps()) ?? []
+            if selectedGameId == nil {
+                selectedGameId = games.first?.gameId
+            }
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func inspectPreview(executableURL: URL) throws -> (metadata: PEMetadata, suggestedRoute: GraphicsRoute?) {
+        let meta = try peInspector.inspect(executableURL: executableURL, scanCompanionDirectory: true)
+        let route = engines.first.map { graphicsRouter.resolveRoute(for: meta, engine: $0.manifest) }
+        return (meta, route)
+    }
+
+    public func addGame(
+        title: String,
+        executableURL: URL,
+        engineId: String?,
+        steamAppId: Int?,
+        ladderRung: Int
+    ) async {
+        isBusy = true
+        defer { isBusy = false }
+
+        do {
+            let cleanURL = executableURL.standardizedFileURL
+            let metadata = try peInspector.inspect(executableURL: cleanURL, scanCompanionDirectory: true)
+
+            let enginePair: (manifest: EngineManifest, rootURL: URL)
+            if let engineId, let matched = engines.first(where: { $0.id == engineId }) {
+                enginePair = (matched.manifest, matched.rootURL)
+            } else {
+                enginePair = try await engineRegistry.defaultEngine()
+            }
+
+            let createdBottle = try bottleService.createBottle(
+                displayName: "\(title) Bottle",
+                engine: enginePair.manifest,
+                engineRootURL: enginePair.rootURL,
+                gameDirectoryToMap: cleanURL.deletingLastPathComponent()
+            )
+
+            let route = graphicsRouter.resolveRoute(for: metadata, engine: enginePair.manifest)
+            let steamIntegration = (steamAppId != nil)
+                ? SteamIntegration(mode: .appidFileOnly, steamAppId: steamAppId)
+                : SteamIntegration(mode: .none)
+
+            let profile = GameProfile(
+                title: title,
+                bottleId: createdBottle.config.bottleId,
+                executablePath: cleanURL.path,
+                workingDirectory: cleanURL.deletingLastPathComponent().path,
+                ladderRung: ladderRung,
+                peMetadata: metadata,
+                graphicsRoute: route,
+                steamIntegration: steamIntegration
+            )
+
+            try await gameStore.saveGame(profile)
+            await reloadAll()
+            selectedGameId = profile.gameId
+            statusMessage = "[ADDED] '\(title)' provisioned via APFS CoW (\(route.backend.rawValue))."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func updateGame(_ updated: GameProfile) async {
+        do {
+            try await gameStore.saveGame(updated)
+            await reloadAll()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func deleteGame(_ game: GameProfile, alsoDeleteBottle: Bool) async {
+        do {
+            try await gameStore.deleteGame(id: game.gameId)
+            if alsoDeleteBottle {
+                try? bottleService.deleteBottle(id: game.bottleId)
+            }
+            if selectedGameId == game.gameId {
+                selectedGameId = nil
+            }
+            await reloadAll()
+            statusMessage = "[DELETED] Removed '\(game.title)'."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func synthesizePreviewPlan(for game: GameProfile) -> LaunchPlan? {
+        guard let (bottle, _, prefixURL) = try? bottleService.loadBottle(id: game.bottleId),
+              let engineItem = engines.first(where: { $0.id == bottle.engineId }) else {
+            return nil
+        }
+        return try? EnvironmentSynthesizer(paths: paths).synthesizeLaunchPlan(
+            game: game,
+            bottle: bottle,
+            prefixURL: prefixURL,
+            engine: engineItem.manifest,
+            engineRootURL: engineItem.rootURL
+        )
+    }
+
+    public func launchGame(_ game: GameProfile) {
+        guard !runningGameIds.contains(game.gameId) else { return }
+        runningGameIds.insert(game.gameId)
+        isConsoleExpanded = true
+        consoleEntries.removeAll()
+        errorMessage = nil
+        statusMessage = "[RUNNING] Launching '\(game.title)'..."
+
+        let currentPaths = self.paths
+        let currentBottleService = self.bottleService
+        let currentEngineRegistry = self.engineRegistry
+        let currentSupervisor = self.supervisor
+        let currentGameStore = self.gameStore
+
+        Task {
+            do {
+                var (bottle, _, prefixURL) = try currentBottleService.loadBottle(id: game.bottleId)
+                let exeURL = URL(fileURLWithPath: game.executablePath).standardizedFileURL
+                if !exeURL.path.hasPrefix(prefixURL.path) {
+                    let exeDir = exeURL.deletingLastPathComponent()
+                    try currentBottleService.configureGameDriveMapping(
+                        prefixURL: prefixURL,
+                        driveLetter: "g:",
+                        targetDirectoryURL: exeDir
+                    )
+                    var mappings = bottle.driveMappings ?? [:]
+                    mappings["g:"] = exeDir.path
+                    bottle.driveMappings = mappings
+                }
+
+                let (engine, engineRootURL) = try await currentEngineRegistry.engine(id: bottle.engineId)
+                let plan = try EnvironmentSynthesizer(paths: currentPaths).synthesizeLaunchPlan(
+                    game: game,
+                    bottle: bottle,
+                    prefixURL: prefixURL,
+                    engine: engine,
+                    engineRootURL: engineRootURL
+                )
+
+                let ts = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+                let logURL = currentPaths.logsDirURL.appendingPathComponent("\(ts)-\(game.gameId.uuidString).log")
+                let logBuffer = LogRingBuffer(capacity: 2000, logFileURL: logURL)
+
+                let logForwardTask = Task { @MainActor in
+                    for await entry in await logBuffer.subscribe() {
+                        self.appendConsoleEntry(entry)
+                    }
+                }
+
+                let gameId = game.gameId
+                let summary = try await currentSupervisor.execute(
+                    plan: plan,
+                    logBuffer: logBuffer,
+                    onTelemetry: { sample in
+                        await MainActor.run {
+                            self.liveTelemetry[gameId] = sample
+                        }
+                    }
+                )
+                _ = await logForwardTask.value
+
+                var refreshed = game
+                refreshed.latestBenchmark = BenchmarkRecord(
+                    recordedAtUtc: ISO8601DateFormatter().string(from: Date()),
+                    coldLaunchMs: summary.wallClockDurationMs,
+                    peakRssMb: summary.peakFootprintMb,
+                    cleanShutdownVerified: summary.reaperCleanShutdown,
+                    status: (summary.exitCode == 0 && summary.reaperCleanShutdown) ? .verifiedGold : .crashes
+                )
+                try? await currentGameStore.saveGame(refreshed)
+
+                self.runningGameIds.remove(game.gameId)
+                self.liveTelemetry.removeValue(forKey: game.gameId)
+                await self.reloadAll()
+                self.statusMessage = "[EXITED] '\(game.title)' code=\(summary.exitCode) peak=\(String(format: "%.1f", summary.peakFootprintMb))MB cleanReap=\(summary.reaperCleanShutdown)"
+            } catch {
+                self.runningGameIds.remove(game.gameId)
+                self.liveTelemetry.removeValue(forKey: game.gameId)
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func stopGame(_ game: GameProfile) {
+        Task {
+            await supervisor.stop(gameId: game.gameId)
+        }
+    }
+
+    public func installSteamWindowsDepot(appId: Int, title: String, ladderRung: Int) {
+        isBusy = true
+        isConsoleExpanded = true
+        consoleEntries.removeAll()
+        errorMessage = nil
+        statusMessage = "[STEAM] Starting DepotDownloader QR session for AppID \(appId)..."
+
+        let destDir = paths.rootURL
+            .appendingPathComponent("Games", isDirectory: true)
+            .appendingPathComponent("steam-\(appId)", isDirectory: true)
+
+        Task {
+            defer { self.isBusy = false }
+            let logBuffer = LogRingBuffer(capacity: 2000)
+            let forwardTask = Task { @MainActor in
+                for await entry in await logBuffer.subscribe() {
+                    self.appendConsoleEntry(entry)
+                }
+            }
+
+            do {
+                let installer = SteamDepotInstaller()
+                let exes = try await installer.downloadWindowsDepot(
+                    appId: appId,
+                    destinationDirectoryURL: destDir,
+                    authMode: .qrCode,
+                    logBuffer: logBuffer
+                )
+                _ = await forwardTask.value
+
+                let filtered = exes.filter {
+                    let n = $0.lastPathComponent.lowercased()
+                    return !n.contains("unins") && !n.contains("crash") && !n.contains("vc_redist")
+                }
+                guard let chosenExe = filtered.first ?? exes.first else {
+                    self.errorMessage = "Depot downloaded to \(destDir.path), but no .exe binary was found."
+                    return
+                }
+
+                await self.addGame(
+                    title: title.isEmpty ? chosenExe.deletingPathExtension().lastPathComponent : title,
+                    executableURL: chosenExe,
+                    engineId: nil,
+                    steamAppId: appId,
+                    ladderRung: ladderRung
+                )
+            } catch {
+                await logBuffer.finishAllStreams()
+                _ = await forwardTask.value
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func appendConsoleEntry(_ entry: LogEntry) {
+        if consoleEntries.count >= 1000 {
+            consoleEntries.removeFirst(consoleEntries.count - 999)
+        }
+        consoleEntries.append(entry)
+    }
+}
