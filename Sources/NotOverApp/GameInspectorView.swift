@@ -30,6 +30,8 @@ struct GameInspectorView: View {
 
     private var headerSection: some View {
         HStack(alignment: .top, spacing: 16) {
+            GameIconView(game: game, size: 54)
+
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Text("[RUNG \(game.ladderRung)]")

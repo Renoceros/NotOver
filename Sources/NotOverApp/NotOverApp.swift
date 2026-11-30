@@ -125,14 +125,17 @@ struct SidebarLibraryView: View {
                 } else {
                     ForEach(store.games) { game in
                         HStack(spacing: 8) {
-                            Text("[R\(game.ladderRung)]")
-                                .font(.caption.monospaced().bold())
-                                .foregroundStyle(.secondary)
+                            GameIconView(game: game, size: 28)
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(game.title)
-                                    .font(.body.weight(.medium))
-                                    .lineLimit(1)
+                                HStack(spacing: 4) {
+                                    Text(game.title)
+                                        .font(.body.weight(.medium))
+                                        .lineLimit(1)
+                                    Text("[R\(game.ladderRung)]")
+                                        .font(.caption2.monospaced().bold())
+                                        .foregroundStyle(.secondary)
+                                }
                                 Text("\(game.peMetadata.machine.rawValue) · \(game.graphicsRoute.backend.rawValue)")
                                     .font(.caption2.monospaced())
                                     .foregroundStyle(.secondary)
