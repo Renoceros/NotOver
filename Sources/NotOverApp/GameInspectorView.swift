@@ -259,6 +259,9 @@ struct GameInspectorView: View {
                 HStack(spacing: 28) {
                     metricItem(label: "Verdict", value: bench.status?.rawValue ?? "untested")
                     metricItem(label: "Run Duration", value: bench.coldLaunchMs.map { "\($0) ms" } ?? "—")
+                    if let fps = bench.steadyStateFps {
+                        metricItem(label: "Steady FPS", value: String(format: "%.1f FPS", fps))
+                    }
                     metricItem(
                         label: "Peak Unified RAM",
                         value: bench.peakRssMb.map { String(format: "%.1f MB", $0) } ?? "—"
