@@ -22,7 +22,7 @@
 `NotOver` is an **early-stage, power-user FOSS orchestrator**—not a turnkey `Proton` or `CrossOver` replacement yet. Expect to assemble your Engine Bundle locally (`engine-recipes/assemble-engine-bundle.sh`), inspect logs/DLL overrides when a title misbehaves, and fetch Windows Steam depots via QR (`DepotDownloader`). Our compatibility target is **Linux Proton parity**: if a Windows game runs on Linux via Proton, that is what `NotOver` aims to support. See [Known Gaps, Caveats & Engineering Reality Check](#known-gaps-caveats--engineering-reality-check) below for full technical details.
 
 - **Optimal Use Case:** Single-player or Proton-compatible `x86_64` / `i386` **DirectX 11, DirectX 9, or OpenGL** Windows titles (e.g., indie/mid-weight Unity or custom-engine games without third-party launchers or kernel anti-cheat) where you want 1-hop `DXMT -> Metal 4` translation, instant APFS CoW bottles, strict `Z:\` host quarantine, and zero Linux VM overhead.
-- **Current Gaps:** **DirectX 12 AAA games** (currently blocked on upstream Mesa `KosmicKrisp` lacking `VK_EXT_transform_feedback` / `VK_EXT_dynamic_rendering_unused_attachments`), **live-service/WebView2 launchers** (EA App, Ubisoft Connect, Battle.net, Xbox Live SSO), **Denuvo/VMProtect DRM**, or games requiring full **Steamworks online/Cloud/Friends** (`NotOverSteamShim` is currently a minimal IPC stub).
+- **Current Gaps:** **DirectX 12 AAA games** (tracked in [Issue #9](https://github.com/Renoceros/NotOver/issues/9): requires implementing `VK_EXT_transform_feedback` and `VK_EXT_dynamic_rendering_unused_attachments` in a `KosmicKrisp` fork and upstreaming to Mesa), **live-service/WebView2 launchers** (EA App, Ubisoft Connect, Battle.net, Xbox Live SSO), **Denuvo/VMProtect DRM**, or games requiring full **Steamworks online/Cloud/Friends** (`NotOverSteamShim` is currently a minimal IPC stub, tracked in [Issue #7](https://github.com/Renoceros/NotOver/issues/7)).
 - **Explicit Non-Goals (Permanently Out of Scope):** **Kernel-level anti-cheat games** (Vanguard, kernel BattlEye, kernel EAC, Ricochet, GameGuard) and **Intel Macs**. Just like Linux Proton, `NotOver` will not attempt to support Windows kernel anti-cheat drivers.
 
 ---
@@ -64,6 +64,7 @@ Development follows a strict 6-cycle empirical escalation ladder:
 - **JSON Schema & Mach-O Contracts:** [contracts/](./contracts/)
 - **Strategic Release Roadmap (`v0.1.0` -> `v1.0.0`):** [roadmap_v1.0.0.md](./roadmap_v1.0.0.md)
 - **Tactical Cycle 0/1 Plan (Pico Park MMMVP):** [plan_v0_1_0.md](./plan_v0_1_0.md)
+- **Post-Rung-3 Engineering Plan & GitHub Issue Map:** [plan_post_rung3.md](./plan_post_rung3.md)
 - **Master SDLC Task Backlog:** [TASKS.md](./TASKS.md)
 - **Contribution & Clean-Room Rules:** [CONTRIBUTING.md](./CONTRIBUTING.md)
 
@@ -81,8 +82,8 @@ Development follows a strict 6-cycle empirical escalation ladder:
 
 `NotOver` is an early-stage, zero-VM orchestrator. Unlike `Proton` (backed by Valve/CodeWeavers across thousands of title-specific hacks) or commercial wrappers, several subsystems are incomplete, untested on heavy commercial titles, or blocked by upstream macOS/driver limits:
 
-1. **DirectX 12 (`vkd3d-proton` + `KosmicKrisp`) is Currently Blocked:**
-   - Verified with `engine-recipes/probes/d3d12_smoke.c`: `vkd3d-proton 3.1` fails `D3D12CreateDevice` (`hr=0x80070057`) on `Gcenx/kosmickrisp-dxvk` (`f703efc`) because Mesa `KosmicKrisp` lacks `VK_EXT_transform_feedback` and `VK_EXT_dynamic_rendering_unused_attachments`. Wine's builtin `d3d12` also returns `hr=0x80004002`. **DX12 games will not run** until upstream `KosmicKrisp` supports those extensions.
+1. **DirectX 12 (`vkd3d-proton` + `KosmicKrisp`) is Currently Blocked ([Issue #9](https://github.com/Renoceros/NotOver/issues/9)):**
+   - Verified with `engine-recipes/probes/d3d12_smoke.c`: `vkd3d-proton 3.1` fails `D3D12CreateDevice` (`hr=0x80070057`) on `Gcenx/kosmickrisp-dxvk` (`f703efc`) because Mesa `KosmicKrisp` lacks `VK_EXT_transform_feedback` and `VK_EXT_dynamic_rendering_unused_attachments`. Wine's builtin `d3d12` also returns `hr=0x80004002`. **DX12 games will not run** until those two extensions are implemented (planned via a `mesa/mesa` `src/kosmickrisp/` fork + upstream Merge Request in [plan_post_rung3.md](./plan_post_rung3.md)).
 2. **Explicit Non-Goal (Kernel Anti-Cheat) & Third-Party Launcher/DRM Gaps:**
    - **Kernel anti-cheat (Explicit Non-Goal — Out of Scope):** Kernel-level Windows anti-cheat drivers (Vanguard, kernel-enforced BattlEye, kernel-enforced EasyAntiCheat, Ricochet, GameGuard) cannot run in user-space Wine/FEX-darwin and are blocked by default in `NotOverPE`. Just like Linux Proton, `NotOver` will not attempt to support kernel anti-cheat titles.
    - **Third-party launchers & WebView2/CEF** (EA App, Ubisoft Connect, Battle.net, Rockstar, Epic Online Services, MSAL/Xbox Live SSO) frequently break due to embedded Chromium rendering, Windows `Schannel`/root-CA mismatches, or undocumented NT syscalls.

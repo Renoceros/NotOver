@@ -77,7 +77,7 @@ All engineering work in **NotOver** is decomposed into atomic, dependency-linked
 
 | ID | Stage | Scope | Status | Task Description & Acceptance Criteria | Depends On |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-401` | Stage 3 | `recipe` | `[PARTIAL]` | Compile `vkd3d-proton` (`d3d12.dll`, `d3d12core.dll`) into Engine Bundle paired with Mesa `KosmicKrisp` (`d3d12_smoke.exe` built; blocked on upstream `KosmicKrisp` `VK_EXT_transform_feedback`). | `TASK-305` |
+| `TASK-401` | Stage 3 | `recipe` | `[PARTIAL]` | Compile `vkd3d-proton` (`d3d12.dll`, `d3d12core.dll`) into Engine Bundle paired with Mesa `KosmicKrisp` (`d3d12_smoke.exe` built; blocked on `KosmicKrisp` missing `VK_EXT_transform_feedback` & `VK_EXT_dynamic_rendering_unused_attachments` — fork & upstream MR plan tracked in GitHub Issue `#9`). | `TASK-305` |
 | `TASK-402` | Stage 3 | `core` | `[DONE]` | Implement `EngineCatalogDownloader` (async HTTPS/file fetch of checksummed FOSS Engine `.tar.zst`/`.tar.gz` bundles + SHA-256 verification + 1-click per-bottle engine upgrade/rollback). | `TASK-401` |
 | `TASK-403` | Stage 4 | `runtime` | `[PENDING]` | **[GATE: Rung 4]** Validate **`HITMAN 3` (World of Assassination)** via `vkd3d-proton -> KosmicKrisp -> Metal 4`; benchmark 1% low FPS, unified memory RSS, and repeat-launch `ShaderVault` stutter elimination. | `TASK-401`, `TASK-402` |
 | `TASK-404` | Stage 5 | `ui` | `[DONE]` | Build `EngineCatalogView` (download, verify, A/B switch engines per bottle) in `NotOverApp`. | `TASK-403` |
