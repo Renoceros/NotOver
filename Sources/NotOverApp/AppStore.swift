@@ -15,6 +15,20 @@ public final class AppStore {
         public var id: String { manifest.engineId }
     }
 
+    public enum InstallerBottleTarget: Sendable {
+        case newBottle(name: String, engineId: String?, windowsVersion: WindowsVersion)
+        case existingBottle(bottleId: UUID)
+    }
+
+    public struct InstallerRunOutcome: Sendable {
+        public let bottle: BottleConfig
+        public let prefixURL: URL
+        public let exitCode: Int32
+        public let cleanReap: Bool
+        public let newCandidates: [InstallerExecutableCandidate]
+        public let allUserExecutables: [InstallerExecutableCandidate]
+    }
+
     public let paths: AppPaths
     private let engineRegistry: EngineRegistryActor
     private let bottleService: BottleCloneService
@@ -32,6 +46,7 @@ public final class AppStore {
 
     public var selectedGameId: UUID?
     public var runningGameIds: Set<UUID> = []
+    public var activeInstallerSessionId: UUID?
     public var liveTelemetry: [UUID: ProcessTelemetrySnapshot] = [:]
     public var consoleEntries: [LogEntry] = []
     public var isConsoleExpanded: Bool = true
@@ -69,18 +84,23 @@ public final class AppStore {
         }
     }
 
-    public func inspectPreview(executableURL: URL) throws -> (metadata: PEMetadata, suggestedRoute: GraphicsRoute?) {
+    public func inspectPreview(
+        executableURL: URL,
+        engineId: String? = nil
+    ) throws -> (metadata: PEMetadata, suggestedRoute: GraphicsRoute?) {
         let meta = try peInspector.inspect(executableURL: executableURL, scanCompanionDirectory: true)
-        let route = engines.first.map { graphicsRouter.resolveRoute(for: meta, engine: $0.manifest) }
+        let selectedEngine = engineId.flatMap { id in engines.first(where: { $0.id == id }) } ?? engines.first
+        let route = selectedEngine.map { graphicsRouter.resolveRoute(for: meta, engine: $0.manifest) }
         return (meta, route)
     }
 
     public func addGame(
         title: String,
         executableURL: URL,
-        engineId: String?,
-        steamAppId: Int?,
-        ladderRung: Int
+        engineId: String? = nil,
+        existingBottleId: UUID? = nil,
+        steamAppId: Int? = nil,
+        ladderRung: Int = 1
     ) async {
         isBusy = true
         defer { isBusy = false }
@@ -89,28 +109,54 @@ public final class AppStore {
             let cleanURL = executableURL.standardizedFileURL
             let metadata = try peInspector.inspect(executableURL: cleanURL, scanCompanionDirectory: true)
 
-            let enginePair: (manifest: EngineManifest, rootURL: URL)
-            if let engineId, let matched = engines.first(where: { $0.id == engineId }) {
-                enginePair = (matched.manifest, matched.rootURL)
+            let resolvedBottleId: UUID
+            let resolvedEngineManifest: EngineManifest
+
+            if let existingBottleId {
+                var (loadedBottle, _, prefixURL) = try bottleService.loadBottle(id: existingBottleId)
+                let stdPrefix = prefixURL.standardizedFileURL
+                let driveCPrefix = stdPrefix.appendingPathComponent("drive_c", isDirectory: true).path
+                if !cleanURL.path.hasPrefix(driveCPrefix + "/") {
+                    let exeDir = cleanURL.deletingLastPathComponent()
+                    try bottleService.configureGameDriveMapping(
+                        prefixURL: stdPrefix,
+                        driveLetter: "g:",
+                        targetDirectoryURL: exeDir
+                    )
+                    var mappings = loadedBottle.driveMappings ?? [:]
+                    mappings["g:"] = exeDir.path
+                    loadedBottle.driveMappings = mappings
+                    try bottleService.saveBottle(loadedBottle)
+                }
+                let (bottleEngine, _) = try await engineRegistry.engine(id: loadedBottle.engineId)
+                resolvedBottleId = loadedBottle.bottleId
+                resolvedEngineManifest = bottleEngine
             } else {
-                enginePair = try await engineRegistry.defaultEngine()
+                let enginePair: (manifest: EngineManifest, rootURL: URL)
+                if let engineId, let matched = engines.first(where: { $0.id == engineId }) {
+                    enginePair = (matched.manifest, matched.rootURL)
+                } else {
+                    enginePair = try await engineRegistry.defaultEngine()
+                }
+
+                let createdBottle = try bottleService.createBottle(
+                    displayName: "\(title) Bottle",
+                    engine: enginePair.manifest,
+                    engineRootURL: enginePair.rootURL,
+                    gameDirectoryToMap: cleanURL.deletingLastPathComponent()
+                )
+                resolvedBottleId = createdBottle.config.bottleId
+                resolvedEngineManifest = enginePair.manifest
             }
 
-            let createdBottle = try bottleService.createBottle(
-                displayName: "\(title) Bottle",
-                engine: enginePair.manifest,
-                engineRootURL: enginePair.rootURL,
-                gameDirectoryToMap: cleanURL.deletingLastPathComponent()
-            )
-
-            let route = graphicsRouter.resolveRoute(for: metadata, engine: enginePair.manifest)
+            let route = graphicsRouter.resolveRoute(for: metadata, engine: resolvedEngineManifest)
             let steamIntegration = (steamAppId != nil)
                 ? SteamIntegration(mode: .appidFileOnly, steamAppId: steamAppId)
                 : SteamIntegration(mode: .none)
 
             let profile = GameProfile(
                 title: title,
-                bottleId: createdBottle.config.bottleId,
+                bottleId: resolvedBottleId,
                 executablePath: cleanURL.path,
                 workingDirectory: cleanURL.deletingLastPathComponent().path,
                 ladderRung: ladderRung,
@@ -126,6 +172,144 @@ public final class AppStore {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    public func runGameInstaller(
+        installerURL: URL,
+        arguments: [String],
+        target: InstallerBottleTarget,
+        preferredTitle: String? = nil
+    ) async throws -> InstallerRunOutcome {
+        isBusy = true
+        isConsoleExpanded = true
+        consoleEntries.removeAll()
+        errorMessage = nil
+        defer {
+            self.isBusy = false
+            self.activeInstallerSessionId = nil
+        }
+
+        let installerService = GameInstallerService(paths: paths)
+        var bottle: BottleConfig
+        let prefixURL: URL
+        let engine: EngineManifest
+        let engineRootURL: URL
+
+        switch target {
+        case let .newBottle(name, engineId, windowsVersion):
+            if let engineId, let matched = engines.first(where: { $0.id == engineId }) {
+                (engine, engineRootURL) = (matched.manifest, matched.rootURL)
+            } else {
+                (engine, engineRootURL) = try await engineRegistry.defaultEngine()
+            }
+            let created = try bottleService.createBottle(
+                displayName: name,
+                engine: engine,
+                engineRootURL: engineRootURL,
+                windowsVersion: windowsVersion
+            )
+            bottle = created.config
+            prefixURL = created.prefixURL
+
+        case let .existingBottle(bottleId):
+            let loaded = try bottleService.loadBottle(id: bottleId)
+            bottle = loaded.config
+            prefixURL = loaded.prefixURL
+            (engine, engineRootURL) = try await engineRegistry.engine(id: bottle.engineId)
+        }
+
+        let preSnapshot = installerService.snapshotDriveCExecutables(prefixURL: prefixURL)
+        let prepared = try installerService.synthesizeInstallerLaunchPlan(
+            installerURL: installerURL,
+            additionalArguments: arguments,
+            bottle: &bottle,
+            prefixURL: prefixURL,
+            engine: engine,
+            engineRootURL: engineRootURL,
+            bottleService: bottleService
+        )
+        try bottleService.saveBottle(bottle)
+
+        activeInstallerSessionId = prepared.plan.gameId
+        statusMessage = "[INSTALLER] Running '\(installerURL.lastPathComponent)' inside '\(bottle.displayName)'..."
+
+        let ts = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let logURL = paths.logsDirURL.appendingPathComponent("\(ts)-installer-\(bottle.bottleId.uuidString).log")
+        let logBuffer = LogRingBuffer(capacity: 2000, logFileURL: logURL)
+        let forwardTask = Task { @MainActor in
+            for await entry in await logBuffer.subscribe() {
+                self.appendConsoleEntry(entry)
+            }
+        }
+
+        let summary: ProcessExitSummary
+        do {
+            summary = try await supervisor.execute(plan: prepared.plan, logBuffer: logBuffer)
+        } catch {
+            _ = await forwardTask.value
+            if prepared.mappedTemporaryInstallerDrive {
+                try? installerService.cleanupTemporaryInstallerDriveMapping(
+                    bottle: &bottle,
+                    prefixURL: prefixURL,
+                    bottleService: bottleService
+                )
+            }
+            errorMessage = error.localizedDescription
+            throw error
+        }
+        _ = await forwardTask.value
+
+        if prepared.mappedTemporaryInstallerDrive {
+            try? installerService.cleanupTemporaryInstallerDriveMapping(
+                bottle: &bottle,
+                prefixURL: prefixURL,
+                bottleService: bottleService
+            )
+        }
+
+        let newCandidates = installerService.diffAndRankNewExecutables(
+            before: preSnapshot,
+            in: prefixURL,
+            installerURL: installerURL,
+            preferredTitle: preferredTitle
+        )
+        let allUserExecutables = installerService.discoverAllUserExecutables(
+            in: prefixURL,
+            installerURL: installerURL,
+            preferredTitle: preferredTitle
+        )
+
+        await reloadAll()
+        statusMessage = "[INSTALLER] Finished '\(installerURL.lastPathComponent)' (exit=\(summary.exitCode), \(newCandidates.count) new exe(s))."
+        return InstallerRunOutcome(
+            bottle: bottle,
+            prefixURL: prefixURL,
+            exitCode: summary.exitCode,
+            cleanReap: summary.reaperCleanShutdown,
+            newCandidates: newCandidates,
+            allUserExecutables: allUserExecutables
+        )
+    }
+
+    public func stopActiveInstaller() {
+        guard let sessionId = activeInstallerSessionId else { return }
+        Task {
+            await supervisor.stop(gameId: sessionId)
+        }
+    }
+
+    public func discoverBottleExecutables(
+        bottleId: UUID,
+        preferredTitle: String? = nil
+    ) -> (prefixURL: URL, candidates: [InstallerExecutableCandidate])? {
+        guard let (_, _, prefixURL) = try? bottleService.loadBottle(id: bottleId) else {
+            return nil
+        }
+        let candidates = GameInstallerService(paths: paths).discoverAllUserExecutables(
+            in: prefixURL,
+            preferredTitle: preferredTitle
+        )
+        return (prefixURL, candidates)
     }
 
     public func updateGame(_ updated: GameProfile) async {

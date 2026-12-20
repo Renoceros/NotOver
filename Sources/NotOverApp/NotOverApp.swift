@@ -28,6 +28,7 @@ struct NotOverApplication: App {
 struct RootWorkspaceView: View {
     @Bindable var store: AppStore
     @State private var showAddLocalSheet = false
+    @State private var showRunInstallerSheet = false
     @State private var showSteamDepotSheet = false
     @State private var showEngineCatalogSheet = false
 
@@ -50,6 +51,7 @@ struct RootWorkspaceView: View {
                     EmptyLibraryStateView(
                         hasEngine: !store.engines.isEmpty,
                         onAddLocal: { showAddLocalSheet = true },
+                        onRunInstaller: { showRunInstallerSheet = true },
                         onInstallPicoPark: {
                             store.installSteamWindowsDepot(
                                 appId: 239030,
@@ -73,6 +75,13 @@ struct RootWorkspaceView: View {
                     Label("Add Windows .exe", systemImage: "plus.app")
                 }
                 .help("Select a local Windows .exe, inspect its PE headers, and create an isolated APFS bottle")
+
+                Button {
+                    showRunInstallerSheet = true
+                } label: {
+                    Label("Run Installer", systemImage: "doc.badge.gearshape")
+                }
+                .help("Run a Windows game installer (.exe or .msi) in an isolated bottle and then select the installed game executable")
 
                 Button {
                     showSteamDepotSheet = true
@@ -105,6 +114,9 @@ struct RootWorkspaceView: View {
         }
         .sheet(isPresented: $showAddLocalSheet) {
             AddLocalExecutableSheet(store: store)
+        }
+        .sheet(isPresented: $showRunInstallerSheet) {
+            RunInstallerSheet(store: store)
         }
         .sheet(isPresented: $showSteamDepotSheet) {
             InstallSteamDepotSheet(store: store)
@@ -236,6 +248,7 @@ struct StatusBannerStrip: View {
 struct EmptyLibraryStateView: View {
     let hasEngine: Bool
     let onAddLocal: () -> Void
+    let onRunInstaller: () -> Void
     let onInstallPicoPark: () -> Void
 
     var body: some View {
@@ -264,6 +277,12 @@ struct EmptyLibraryStateView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .help("Browse for an existing Windows .exe on your Mac and provision an isolated bottle")
+
+                Button("Run Installer (.exe / .msi)") {
+                    onRunInstaller()
+                }
+                .buttonStyle(.bordered)
+                .help("Run a Windows setup .exe or .msi in an isolated bottle, then pick the installed game executable")
 
                 Button("Fetch Rung 1 MMMVP: Papers, Please (Steam QR)") {
                     onInstallPicoPark()

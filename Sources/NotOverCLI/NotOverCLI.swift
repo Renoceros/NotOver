@@ -43,6 +43,8 @@ struct NotOverCLIEntry {
             try runVault(args: rest, paths: paths)
         case "game":
             try await runGame(args: rest, paths: paths)
+        case "install":
+            try await runInstaller(args: rest, paths: paths)
         case "run":
             try await runLaunch(args: rest, paths: paths)
         case "export-app":
@@ -74,6 +76,7 @@ struct NotOverCLIEntry {
           notover game list
           notover game add --title <title> --exe <path> [--bottle <uuid>] [--steam-appid <id>] [--rung <0..5>]
           notover game delete <game-uuid>
+          notover install <path-to-installer> [--bottle <uuid> | --name <bottle-name> --engine <id> --win win10|win11|win7] [--title <title>] [--rung <0..5>] [--steam-appid <id>] [--auto-add] [--trace] [-- <installer-args>...]
           notover run <game-uuid-or-title> [--metal-hud] [--backend <id>] [--icd <id>] [--trace] [--timeout <sec>] [--record-benchmark] [-- <exe-args>...]
           notover export-app <game-uuid-or-title> [--out <dir>]
           notover steam list
@@ -442,17 +445,23 @@ struct NotOverCLIEntry {
             let bottleConfig: BottleConfig
             if let explicitBottleId = bottleIdOpt {
                 let loaded = try bottleService.loadBottle(id: explicitBottleId)
-                try bottleService.configureGameDriveMapping(
-                    prefixURL: loaded.prefixURL,
-                    driveLetter: "g:",
-                    targetDirectoryURL: exeURL.deletingLastPathComponent()
-                )
-                var updated = loaded.config
-                var mappings = updated.driveMappings ?? [:]
-                mappings["g:"] = exeURL.deletingLastPathComponent().path
-                updated.driveMappings = mappings
-                try bottleService.saveBottle(updated)
-                bottleConfig = updated
+                let driveCPrefix = loaded.prefixURL.standardizedFileURL
+                    .appendingPathComponent("drive_c", isDirectory: true).path
+                if !exeURL.path.hasPrefix(driveCPrefix + "/") {
+                    try bottleService.configureGameDriveMapping(
+                        prefixURL: loaded.prefixURL,
+                        driveLetter: "g:",
+                        targetDirectoryURL: exeURL.deletingLastPathComponent()
+                    )
+                    var updated = loaded.config
+                    var mappings = updated.driveMappings ?? [:]
+                    mappings["g:"] = exeURL.deletingLastPathComponent().path
+                    updated.driveMappings = mappings
+                    try bottleService.saveBottle(updated)
+                    bottleConfig = updated
+                } else {
+                    bottleConfig = loaded.config
+                }
             } else {
                 let created = try bottleService.createBottle(
                     displayName: "\(title) Bottle",
@@ -493,6 +502,154 @@ struct NotOverCLIEntry {
 
         default:
             throw NotOverError.configurationInvalid(reason: "Unknown game command '\(sub)'")
+        }
+    }
+
+    // MARK: - Installer
+
+    private static func runInstaller(args: [String], paths: AppPaths) async throws {
+        var cliArgs = args
+        var passThroughArgs: [String] = []
+        if let dashDashIdx = args.firstIndex(of: "--") {
+            cliArgs = Array(args[..<dashDashIdx])
+            passThroughArgs = Array(args[(dashDashIdx + 1)...])
+        }
+
+        // Extract positional installer path without consuming flag values.
+        let flagsWithValue: Set<String> = ["--bottle", "--name", "--engine", "--win", "--title", "--rung", "--steam-appid"]
+        var installerRaw: String?
+        var idx = 0
+        while idx < cliArgs.count {
+            let arg = cliArgs[idx]
+            if flagsWithValue.contains(arg) {
+                idx += 2
+                continue
+            }
+            if arg.hasPrefix("--") {
+                idx += 1
+                continue
+            }
+            installerRaw = arg
+            break
+        }
+
+        guard let installerRaw else {
+            throw NotOverError.configurationInvalid(
+                reason: "Usage: notover install <path-to-installer> [--bottle <uuid> | --name <bottle-name>] [--auto-add]"
+            )
+        }
+
+        let installerURL = URL(fileURLWithPath: installerRaw).standardizedFileURL
+        let bottleService = BottleCloneService(paths: paths)
+        let registry = EngineRegistryActor(paths: paths)
+        let installerService = GameInstallerService(paths: paths)
+
+        var bottle: BottleConfig
+        let prefixURL: URL
+        let engine: EngineManifest
+        let engineRootURL: URL
+
+        if let bottleStr = flagValue("--bottle", in: cliArgs) {
+            guard let bottleId = UUID(uuidString: bottleStr) else {
+                throw NotOverError.configurationInvalid(reason: "Invalid bottle UUID '\(bottleStr)'")
+            }
+            let loaded = try bottleService.loadBottle(id: bottleId)
+            bottle = loaded.config
+            prefixURL = loaded.prefixURL
+            (engine, engineRootURL) = try await registry.engine(id: bottle.engineId)
+        } else {
+            let engineIdOpt = flagValue("--engine", in: cliArgs)
+            let winRaw = flagValue("--win", in: cliArgs) ?? "win10"
+            guard let winVer = WindowsVersion(rawValue: winRaw) else {
+                throw NotOverError.configurationInvalid(reason: "Invalid Windows version '\(winRaw)'")
+            }
+            let bottleName = flagValue("--name", in: cliArgs)
+                ?? "\(installerURL.deletingPathExtension().lastPathComponent) Bottle"
+            (engine, engineRootURL) = try await (engineIdOpt != nil
+                ? registry.engine(id: engineIdOpt!)
+                : registry.defaultEngine())
+            let created = try bottleService.createBottle(
+                displayName: bottleName,
+                engine: engine,
+                engineRootURL: engineRootURL,
+                windowsVersion: winVer
+            )
+            bottle = created.config
+            prefixURL = created.prefixURL
+        }
+
+        let preSnapshot = installerService.snapshotDriveCExecutables(prefixURL: prefixURL)
+        let prepared = try installerService.synthesizeInstallerLaunchPlan(
+            installerURL: installerURL,
+            additionalArguments: passThroughArgs,
+            bottle: &bottle,
+            prefixURL: prefixURL,
+            engine: engine,
+            engineRootURL: engineRootURL,
+            bottleService: bottleService
+        )
+        var effectivePlan = prepared.plan
+        let traceLogs = cliArgs.contains("--trace")
+        if traceLogs {
+            effectivePlan.environment["WINEDEBUG"] = "+err,+warn"
+        }
+        try bottleService.saveBottle(bottle)
+
+        print("[INSTALLER] Launching '\(installerURL.lastPathComponent)' inside bottle '\(bottle.displayName)' (\(bottle.bottleId.uuidString))")
+        let logBuffer = LogRingBuffer(capacity: 2000)
+        let streamTask: Task<Void, Never>? = traceLogs ? Task {
+            for await entry in await logBuffer.subscribe() {
+                print("[\(entry.source.rawValue.uppercased())] \(entry.line)")
+            }
+        } : nil
+
+        let summary = try await WineProcessSupervisor().execute(plan: effectivePlan, logBuffer: logBuffer)
+        _ = await streamTask?.value
+
+        if prepared.mappedTemporaryInstallerDrive {
+            try? installerService.cleanupTemporaryInstallerDriveMapping(
+                bottle: &bottle,
+                prefixURL: prefixURL,
+                bottleService: bottleService
+            )
+        }
+
+        print("[INSTALLER] Finished exit=\(summary.exitCode) duration=\(summary.wallClockDurationMs)ms cleanReap=\(summary.reaperCleanShutdown)")
+
+        let preferredTitle = flagValue("--title", in: cliArgs)
+        let newCandidates = installerService.diffAndRankNewExecutables(
+            before: preSnapshot,
+            in: prefixURL,
+            installerURL: installerURL,
+            preferredTitle: preferredTitle
+        )
+        let displayList = newCandidates.isEmpty
+            ? installerService.discoverAllUserExecutables(in: prefixURL, installerURL: installerURL, preferredTitle: preferredTitle)
+            : newCandidates
+
+        if displayList.isEmpty {
+            print("[DISCOVERED] No executables found under \(prefixURL.appendingPathComponent("drive_c").path).")
+            return
+        }
+
+        print("[DISCOVERED] Candidate executables in drive_c:")
+        for (i, item) in displayList.enumerated() {
+            let tag = item.isLikelyGameExecutable ? "game" : "helper"
+            print("  [\(i)] (\(tag)) \(item.relativePath)")
+        }
+
+        if cliArgs.contains("--auto-add"),
+           let best = displayList.first(where: \.isLikelyGameExecutable) ?? displayList.first {
+            let title = preferredTitle ?? best.displayName
+            let rung = flagValue("--rung", in: cliArgs) ?? "1"
+            var addArgs = ["add", "--title", title, "--exe", best.url.path, "--bottle", bottle.bottleId.uuidString, "--rung", rung]
+            if let appId = flagValue("--steam-appid", in: cliArgs) {
+                addArgs.append(contentsOf: ["--steam-appid", appId])
+            }
+            try await runGame(args: addArgs, paths: paths)
+        } else if let top = displayList.first(where: \.isLikelyGameExecutable) ?? displayList.first {
+            let title = preferredTitle ?? top.displayName
+            print("[NEXT] Register with:\n  notover game add --bottle \(bottle.bottleId.uuidString) --title \"\(title)\" --exe \"\(top.url.path)\"")
         }
     }
 

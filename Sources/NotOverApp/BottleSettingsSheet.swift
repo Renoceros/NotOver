@@ -17,6 +17,7 @@ struct BottleSettingsSheet: View {
     @State private var virtualDesktopEnabled: Bool = false
     @State private var vdWidthText: String = "1280"
     @State private var vdHeightText: String = "720"
+    @State private var showRunInstallerSheet: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -117,6 +118,13 @@ struct BottleSettingsSheet: View {
                     .controlSize(.small)
                     .help("Delete all cached Metal, DXMT, DXVK, and KosmicKrisp shaders to reclaim disk space or fix shader corruption")
 
+                    Button("Run Installer (.exe / .msi)...") {
+                        showRunInstallerSheet = true
+                    }
+                    .controlSize(.small)
+                    .disabled(store.isBusy)
+                    .help("Run a custom Windows .exe or .msi installer (patch, DLC, or mod) inside this bottle")
+
                     Spacer()
 
                     Button("Cancel") { dismiss() }
@@ -157,6 +165,9 @@ struct BottleSettingsSheet: View {
         }
         .padding(20)
         .frame(width: 560)
+        .sheet(isPresented: $showRunInstallerSheet) {
+            RunInstallerSheet(store: store, preselectedBottleId: game.bottleId)
+        }
         .onAppear {
             if let loaded = store.bottles.first(where: { $0.bottleId == game.bottleId }) {
                 bottle = loaded

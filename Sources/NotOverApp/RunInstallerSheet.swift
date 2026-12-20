@@ -1,0 +1,521 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+import NotOverCore
+import NotOverModels
+
+struct RunInstallerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Bindable var store: AppStore
+    let preselectedBottleId: UUID?
+
+    private enum BottleChoice: String, CaseIterable {
+        case newBottle = "Create New Bottle"
+        case existingBottle = "Use Existing Bottle"
+    }
+
+    @State private var installerPath: String = ""
+    @State private var installerArgumentsText: String = ""
+    @State private var bottleChoice: BottleChoice = .newBottle
+    @State private var bottleName: String = ""
+    @State private var selectedEngineId: String = ""
+    @State private var windowsVersion: WindowsVersion = .win10
+    @State private var selectedExistingBottleId: UUID?
+
+    @State private var isRunningInstaller: Bool = false
+    @State private var installerError: String?
+    @State private var runOutcome: AppStore.InstallerRunOutcome?
+    @State private var showAllDriveCExecutables: Bool = false
+    @State private var includeNoiseExecutables: Bool = false
+
+    @State private var selectedExecutablePath: String = ""
+    @State private var displayTitle: String = ""
+    @State private var steamAppIdText: String = ""
+    @State private var ladderRung: Int = 1
+    @State private var previewMeta: PEMetadata?
+    @State private var previewRoute: GraphicsRoute?
+    @State private var inspectError: String?
+
+    init(store: AppStore, preselectedBottleId: UUID? = nil) {
+        self.store = store
+        self.preselectedBottleId = preselectedBottleId
+    }
+
+    private var displayedCandidates: [InstallerExecutableCandidate] {
+        guard let outcome = runOutcome else { return [] }
+        let base = showAllDriveCExecutables || outcome.newCandidates.isEmpty
+            ? outcome.allUserExecutables
+            : outcome.newCandidates
+        if includeNoiseExecutables {
+            return base
+        }
+        let filtered = base.filter(\.isLikelyGameExecutable)
+        return filtered.isEmpty ? base : filtered
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(runOutcome == nil ? "Run Windows Installer (.exe / .msi)" : "Select Installed Game Executable")
+                .font(.title3.bold())
+
+            if let outcome = runOutcome {
+                postInstallSelectionView(outcome: outcome)
+            } else {
+                installerConfigurationView
+            }
+        }
+        .padding(20)
+        .frame(width: 620)
+        .onAppear {
+            if let preselectedBottleId {
+                bottleChoice = .existingBottle
+                selectedExistingBottleId = preselectedBottleId
+            } else if selectedExistingBottleId == nil {
+                selectedExistingBottleId = store.bottles.first?.bottleId
+            }
+        }
+    }
+
+    // MARK: - Step 1: Configure & Run Installer
+
+    private var installerConfigurationView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Run a Windows game installer (.exe or .msi) inside an isolated APFS bottle with Z:\\ quarantined. When setup completes, NotOver scans drive_c for newly installed game executables so you can add it to your library.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            Form {
+                HStack {
+                    TextField("Installer Path (.exe or .msi)", text: $installerPath)
+                        .font(.body.monospaced())
+                    Button("Browse...") {
+                        chooseInstallerFile()
+                    }
+                    .disabled(isRunningInstaller)
+                    .help("Choose a Windows setup .exe or .msi installer via Finder")
+                }
+
+                TextField("Optional Installer Arguments (e.g. /SILENT)", text: $installerArgumentsText)
+                    .font(.body.monospaced())
+                    .disabled(isRunningInstaller)
+
+                Picker("Target Bottle", selection: $bottleChoice) {
+                    ForEach(BottleChoice.allCases, id: \.self) { choice in
+                        Text(choice.rawValue).tag(choice)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .disabled(isRunningInstaller || store.bottles.isEmpty)
+                .help("Create a fresh isolated APFS bottle for this game or run the installer inside an existing bottle")
+
+                if bottleChoice == .newBottle {
+                    TextField("Game / Bottle Name", text: $bottleName)
+                        .disabled(isRunningInstaller)
+
+                    if !store.engines.isEmpty {
+                        Picker("Engine Bundle", selection: $selectedEngineId) {
+                            Text("Default FOSS Engine").tag("")
+                            ForEach(store.engines) { item in
+                                Text(item.manifest.engineId).tag(item.id)
+                            }
+                        }
+                        .disabled(isRunningInstaller)
+                        .help("Choose the FOSS Engine Bundle that powers this new bottle")
+                    }
+
+                    Picker("Windows Version", selection: $windowsVersion) {
+                        ForEach(WindowsVersion.allCases, id: \.self) { ver in
+                            Text(ver.rawValue.uppercased()).tag(ver)
+                        }
+                    }
+                    .disabled(isRunningInstaller)
+                    .help("Windows OS version reported by Wine during installation")
+                } else if !store.bottles.isEmpty {
+                    Picker("Existing Bottle", selection: $selectedExistingBottleId) {
+                        ForEach(store.bottles) { bottle in
+                            Text("\(bottle.displayName) (\(bottle.engineId))").tag(Optional(bottle.bottleId))
+                        }
+                    }
+                    .disabled(isRunningInstaller)
+                    .help("Run the installer inside this existing bottle (useful for DLCs, patches, or launchers)")
+                }
+            }
+
+            if isRunningInstaller {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Running installer in Wine... Complete the setup wizard in the installer window.")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Stop & Reap", role: .destructive) {
+                        store.stopActiveInstaller()
+                    }
+                    .controlSize(.small)
+                    .help("Terminate the installer process group and cleanly reap wineserver")
+                }
+                .padding(10)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+            }
+
+            if let installerError {
+                Text(installerError)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.red)
+            }
+
+            HStack {
+                if let existingId = selectedExistingBottleId ?? preselectedBottleId,
+                   bottleChoice == .existingBottle,
+                   !isRunningInstaller {
+                    Button("Skip to Pick Existing .exe") {
+                        skipToExecutableSelection(bottleId: existingId)
+                    }
+                    .help("Skip running an installer and pick an executable already inside this bottle's drive_c")
+                }
+
+                Spacer()
+
+                Button("Cancel") { dismiss() }
+                    .disabled(isRunningInstaller)
+                    .help("Close without running the installer")
+
+                Button("Run Installer") {
+                    startInstallerRun()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(
+                    isRunningInstaller
+                        || installerPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || store.engines.isEmpty
+                        || (bottleChoice == .existingBottle && selectedExistingBottleId == nil)
+                )
+                .help("Provision or load the target bottle, map the installer directory cleanly as I:\\, and launch the Windows installer")
+            }
+        }
+    }
+
+    // MARK: - Step 2: Select Installed Executable
+
+    private func postInstallSelectionView(outcome: AppStore.InstallerRunOutcome) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Bottle: \(outcome.bottle.displayName) · Exit: \(outcome.exitCode) · Clean Reap: \(outcome.cleanReap ? "YES" : "NO")")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Rescan drive_c") {
+                    rescanBottle(bottle: outcome.bottle, prefixURL: outcome.prefixURL)
+                }
+                .controlSize(.small)
+                .help("Re-scan the bottle's drive_c folder for Windows executables")
+            }
+
+            HStack {
+                Toggle("Show all drive_c executables", isOn: $showAllDriveCExecutables)
+                    .help("Include pre-existing executables inside drive_c in addition to newly installed files")
+                Spacer()
+                Toggle("Show helpers & uninstallers", isOn: $includeNoiseExecutables)
+                    .help("Include setup, uninstaller, redistributable, and crash-handler executables")
+            }
+            .font(.caption)
+
+            GroupBox("Discovered Executables (\(displayedCandidates.count))") {
+                if displayedCandidates.isEmpty {
+                    Text("No new executables detected automatically. Enable 'Show all drive_c executables' or click Browse below.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(displayedCandidates) { candidate in
+                                let isSelected = selectedExecutablePath == candidate.url.path
+                                Button {
+                                    selectCandidate(candidate)
+                                } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(candidate.relativePath)
+                                                .font(.caption.monospaced().bold())
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                            Text("Suggested Title: \(candidate.displayName) · \(formatByteCount(candidate.fileSizeBytes))")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        if isSelected {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .foregroundStyle(Color.accentColor)
+                                        }
+                                    }
+                                    .padding(8)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(
+                                        isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.03),
+                                        in: RoundedRectangle(cornerRadius: 6)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .help("Select \(candidate.relativePath) and inspect its PE metadata")
+                            }
+                        }
+                        .padding(4)
+                    }
+                    .frame(maxHeight: 170)
+                }
+            }
+
+            Form {
+                HStack {
+                    TextField("Selected Game .exe", text: $selectedExecutablePath)
+                        .font(.body.monospaced())
+                        .onChange(of: selectedExecutablePath) { _, newValue in
+                            runLiveInspect(path: newValue, engineId: outcome.bottle.engineId)
+                        }
+                    Button("Browse...") {
+                        chooseInstalledExecutable(startingAt: outcome.prefixURL.appendingPathComponent("drive_c", isDirectory: true))
+                    }
+                    .help("Browse inside the bottle's drive_c (or external folder) for the game executable")
+                }
+
+                TextField("Display Title", text: $displayTitle)
+                TextField("Optional Steam AppID", text: $steamAppIdText)
+                Stepper("Validation Ladder Rung: \(ladderRung)", value: $ladderRung, in: 0...5)
+                    .help("Assign a validation ladder rung (0-5) for library sorting")
+            }
+
+            if let meta = previewMeta {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("[AUTO-INSPECTED PE METADATA]")
+                        .font(.caption.monospaced().bold())
+                    Text("Arch: \(meta.machine.rawValue) · Graphics: \(meta.importedGraphicsApis.map(\.rawValue).joined(separator: ", "))")
+                        .font(.caption.monospaced())
+                    if let route = previewRoute {
+                        Text("Selected Route: \(route.backend.displayLabel) (ICD: \(route.vulkanIcd.rawValue))")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.green)
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+            } else if let inspectError {
+                Text(inspectError)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.red)
+            }
+
+            HStack {
+                Button("Run Another Installer") {
+                    runOutcome = nil
+                    bottleChoice = .existingBottle
+                    selectedExistingBottleId = outcome.bottle.bottleId
+                    installerPath = ""
+                }
+                .help("Run another setup, patch, or DLC installer inside this same bottle")
+
+                Spacer()
+
+                Button("Close Without Adding") {
+                    dismiss()
+                }
+                .help("Keep the bottle and installed files without registering a new library entry")
+
+                Button("Add to Library") {
+                    addSelectedGame(inBottle: outcome.bottle.bottleId)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(previewMeta == nil)
+                .help("Register the selected executable with this bottle in your NotOver library")
+            }
+        }
+    }
+
+    // MARK: - Actions
+
+    private func chooseInstallerFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Select Installer"
+        var types: [UTType] = []
+        if let exeType = UTType(filenameExtension: "exe") { types.append(exeType) }
+        if let msiType = UTType(filenameExtension: "msi") { types.append(msiType) }
+        if !types.isEmpty {
+            panel.allowedContentTypes = types
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            installerPath = url.path
+            if bottleName.isEmpty {
+                bottleName = deriveCleanBottleName(from: url)
+            }
+        }
+    }
+
+    private func chooseInstalledExecutable(startingAt directoryURL: URL) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = directoryURL
+        panel.prompt = "Select Game .exe"
+        if panel.runModal() == .OK, let url = panel.url {
+            selectedExecutablePath = url.path
+            if displayTitle.isEmpty {
+                displayTitle = url.deletingPathExtension().lastPathComponent
+            }
+            runLiveInspect(path: url.path, engineId: runOutcome?.bottle.engineId)
+        }
+    }
+
+    private func startInstallerRun() {
+        let trimmedPath = installerPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPath.isEmpty else { return }
+
+        let url = URL(fileURLWithPath: trimmedPath)
+        let args = installerArgumentsText
+            .split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+        let cleanTitle = bottleName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? deriveCleanBottleName(from: url)
+            : bottleName.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let target: AppStore.InstallerBottleTarget
+        if bottleChoice == .existingBottle, let existingId = selectedExistingBottleId {
+            target = .existingBottle(bottleId: existingId)
+        } else {
+            let eng = selectedEngineId.isEmpty ? nil : selectedEngineId
+            target = .newBottle(
+                name: "\(cleanTitle) Bottle",
+                engineId: eng,
+                windowsVersion: windowsVersion
+            )
+        }
+
+        installerError = nil
+        isRunningInstaller = true
+
+        Task {
+            defer { isRunningInstaller = false }
+            do {
+                let outcome = try await store.runGameInstaller(
+                    installerURL: url,
+                    arguments: args,
+                    target: target,
+                    preferredTitle: cleanTitle
+                )
+                runOutcome = outcome
+                if let best = outcome.newCandidates.first(where: \.isLikelyGameExecutable)
+                    ?? outcome.newCandidates.first
+                    ?? outcome.allUserExecutables.first(where: \.isLikelyGameExecutable) {
+                    selectCandidate(best)
+                }
+            } catch {
+                installerError = error.localizedDescription
+            }
+        }
+    }
+
+    private func skipToExecutableSelection(bottleId: UUID) {
+        guard let bottle = store.bottles.first(where: { $0.bottleId == bottleId }),
+              let discovered = store.discoverBottleExecutables(bottleId: bottleId) else {
+            return
+        }
+        let outcome = AppStore.InstallerRunOutcome(
+            bottle: bottle,
+            prefixURL: discovered.prefixURL,
+            exitCode: 0,
+            cleanReap: true,
+            newCandidates: discovered.candidates,
+            allUserExecutables: discovered.candidates
+        )
+        runOutcome = outcome
+        if let best = discovered.candidates.first(where: \.isLikelyGameExecutable) ?? discovered.candidates.first {
+            selectCandidate(best)
+        }
+    }
+
+    private func rescanBottle(bottle: BottleConfig, prefixURL: URL) {
+        guard let discovered = store.discoverBottleExecutables(
+            bottleId: bottle.bottleId,
+            preferredTitle: bottleName.isEmpty ? displayTitle : bottleName
+        ) else { return }
+        runOutcome = AppStore.InstallerRunOutcome(
+            bottle: bottle,
+            prefixURL: discovered.prefixURL,
+            exitCode: runOutcome?.exitCode ?? 0,
+            cleanReap: runOutcome?.cleanReap ?? true,
+            newCandidates: discovered.candidates,
+            allUserExecutables: discovered.candidates
+        )
+        showAllDriveCExecutables = true
+    }
+
+    private func selectCandidate(_ candidate: InstallerExecutableCandidate) {
+        selectedExecutablePath = candidate.url.path
+        if displayTitle.isEmpty || runOutcome != nil {
+            displayTitle = candidate.displayName
+        }
+        runLiveInspect(path: candidate.url.path, engineId: runOutcome?.bottle.engineId)
+    }
+
+    private func addSelectedGame(inBottle bottleId: UUID) {
+        let exeURL = URL(fileURLWithPath: selectedExecutablePath.trimmingCharacters(in: .whitespacesAndNewlines))
+        let resolvedTitle = displayTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? exeURL.deletingPathExtension().lastPathComponent
+            : displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let appId = Int(steamAppIdText.trimmingCharacters(in: .whitespacesAndNewlines))
+
+        Task {
+            await store.addGame(
+                title: resolvedTitle,
+                executableURL: exeURL,
+                existingBottleId: bottleId,
+                steamAppId: appId,
+                ladderRung: ladderRung
+            )
+            dismiss()
+        }
+    }
+
+    private func runLiveInspect(path: String, engineId: String?) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            previewMeta = nil
+            previewRoute = nil
+            inspectError = nil
+            return
+        }
+        do {
+            let res = try store.inspectPreview(executableURL: URL(fileURLWithPath: trimmed), engineId: engineId)
+            previewMeta = res.metadata
+            previewRoute = res.suggestedRoute
+            inspectError = nil
+        } catch {
+            previewMeta = nil
+            previewRoute = nil
+            inspectError = error.localizedDescription
+        }
+    }
+
+    private func deriveCleanBottleName(from url: URL) -> String {
+        let raw = url.deletingPathExtension().lastPathComponent
+        let stripped = raw
+            .replacingOccurrences(of: "setup_", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "_setup", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "setup", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "_", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return stripped.isEmpty ? raw : stripped
+    }
+
+    private func formatByteCount(_ bytes: UInt64) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+}

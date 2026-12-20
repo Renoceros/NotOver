@@ -766,4 +766,111 @@ struct NotOverCoreTests {
         let switched = try await downloader.switchBottleEngine(bottleId: created.config.bottleId, toEngineId: "wine-test-r4")
         #expect(switched.engineId == "wine-test-r4")
     }
+
+    // MARK: - GameInstallerService Tests
+
+    @Test("GameInstallerService synthesizes .exe/.msi plans with Z: quarantine and ranks new executables")
+    func gameInstallerPlanSnapshotAndCandidateRanking() async throws {
+        try await withTemporaryAppPaths { paths, sandboxURL in
+            let fm = FileManager.default
+            let engineManifest = makeTestEngineManifest()
+            let engineRoot = paths.enginesDirURL.appendingPathComponent("test-engine", isDirectory: true)
+            let resolved = engineManifest.resolvedPaths(rootDirectory: engineRoot)
+
+            try fm.createDirectory(at: resolved.wineBinaryURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: resolved.wineBinaryURL)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: resolved.wineBinaryURL.path)
+            try fm.createDirectory(at: resolved.goldenTemplatePrefixDirURL.appendingPathComponent("drive_c/windows/system32"), withIntermediateDirectories: true)
+            try fm.createDirectory(at: resolved.goldenTemplatePrefixDirURL.appendingPathComponent("dosdevices"), withIntermediateDirectories: true)
+            try Data("MZ".utf8).write(to: resolved.goldenTemplatePrefixDirURL.appendingPathComponent("drive_c/windows/explorer.exe"))
+
+            let bottleService = BottleCloneService(paths: paths)
+            let existingGameDir = sandboxURL.appendingPathComponent("ExistingExternal", isDirectory: true)
+            try fm.createDirectory(at: existingGameDir, withIntermediateDirectories: true)
+
+            var (bottle, _, prefixURL) = try bottleService.createBottle(
+                displayName: "Installer Test Bottle",
+                engine: engineManifest,
+                engineRootURL: engineRoot,
+                gameDirectoryToMap: existingGameDir
+            )
+
+            // Seed a pre-existing user executable so diff only surfaces newly installed files.
+            let preExistingDir = prefixURL.appendingPathComponent("drive_c/Program Files/AlreadyHere", isDirectory: true)
+            try fm.createDirectory(at: preExistingDir, withIntermediateDirectories: true)
+            try Data("MZ".utf8).write(to: preExistingDir.appendingPathComponent("old_app.exe"))
+
+            let installerDir = sandboxURL.appendingPathComponent("Downloads", isDirectory: true)
+            try fm.createDirectory(at: installerDir, withIntermediateDirectories: true)
+            let setupExe = installerDir.appendingPathComponent("setup_hollow_knight.exe")
+            let patchMsi = installerDir.appendingPathComponent("patch.msi")
+            try Data("MZ".utf8).write(to: setupExe)
+            try Data("MSI".utf8).write(to: patchMsi)
+
+            let installerService = GameInstallerService(paths: paths)
+            let before = installerService.snapshotDriveCExecutables(prefixURL: prefixURL)
+            #expect(before.executables.keys.contains { $0.hasSuffix("old_app.exe") })
+            #expect(!before.executables.keys.contains { $0.hasSuffix("explorer.exe") })
+
+            let exePrepared = try installerService.synthesizeInstallerLaunchPlan(
+                installerURL: setupExe,
+                additionalArguments: ["/SILENT"],
+                bottle: &bottle,
+                prefixURL: prefixURL,
+                engine: engineManifest,
+                engineRootURL: engineRoot,
+                bottleService: bottleService
+            )
+            #expect(exePrepared.mappedTemporaryInstallerDrive == true)
+            #expect(exePrepared.plan.windowsExecutablePath == "I:\\setup_hollow_knight.exe")
+            #expect(exePrepared.plan.arguments == ["/SILENT"])
+            #expect(bottle.driveMappings?["g:"] == existingGameDir.standardizedFileURL.path)
+            #expect(!fm.fileExists(atPath: prefixURL.appendingPathComponent("dosdevices/z:").path))
+
+            let msiPrepared = try installerService.synthesizeInstallerLaunchPlan(
+                installerURL: patchMsi,
+                additionalArguments: ["/quiet"],
+                bottle: &bottle,
+                prefixURL: prefixURL,
+                engine: engineManifest,
+                engineRootURL: engineRoot,
+                bottleService: bottleService
+            )
+            #expect(msiPrepared.plan.targetExecutableURL == resolved.wineBinaryURL)
+            #expect(msiPrepared.plan.windowsExecutablePath == nil)
+            #expect(msiPrepared.plan.arguments == ["msiexec", "/i", "I:\\patch.msi", "/quiet"])
+
+            try installerService.cleanupTemporaryInstallerDriveMapping(
+                bottle: &bottle,
+                prefixURL: prefixURL,
+                bottleService: bottleService
+            )
+            #expect(bottle.driveMappings?["i:"] == nil)
+            #expect(bottle.driveMappings?["g:"] == existingGameDir.standardizedFileURL.path)
+            #expect(!fm.fileExists(atPath: prefixURL.appendingPathComponent("dosdevices/i:").path))
+
+            // Simulate installer dropping main binary + uninstaller + crash handler into drive_c
+            let gameInstallDir = prefixURL.appendingPathComponent("drive_c/GOG Games/Hollow Knight", isDirectory: true)
+            try fm.createDirectory(at: gameInstallDir, withIntermediateDirectories: true)
+            let mainExe = gameInstallDir.appendingPathComponent("hollow_knight.exe")
+            let uninsExe = gameInstallDir.appendingPathComponent("unins000.exe")
+            let crashExe = gameInstallDir.appendingPathComponent("UnityCrashHandler64.exe")
+            try Data(repeating: 0x41, count: 600_000).write(to: mainExe)
+            try Data("MZ".utf8).write(to: uninsExe)
+            try Data("MZ".utf8).write(to: crashExe)
+
+            let candidates = installerService.diffAndRankNewExecutables(
+                before: before,
+                in: prefixURL,
+                installerURL: setupExe,
+                preferredTitle: "Hollow Knight"
+            )
+            #expect(candidates.count == 3)
+            #expect(candidates.first?.url.lastPathComponent == "hollow_knight.exe")
+            #expect(candidates.first?.isLikelyGameExecutable == true)
+            #expect(candidates.first?.displayName == "Hollow Knight")
+            let helpers = candidates.filter { !$0.isLikelyGameExecutable }.map(\.url.lastPathComponent)
+            #expect(Set(helpers) == Set(["unins000.exe", "UnityCrashHandler64.exe"]))
+        }
+    }
 }
