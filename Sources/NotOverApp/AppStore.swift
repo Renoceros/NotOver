@@ -25,8 +25,15 @@ public final class AppStore {
         public let prefixURL: URL
         public let exitCode: Int32
         public let cleanReap: Bool
+        public let isInnoSetup: Bool
+        public let hasInnoextractTool: Bool
+        public let usedInnoextract: Bool
         public let newCandidates: [InstallerExecutableCandidate]
         public let allUserExecutables: [InstallerExecutableCandidate]
+
+        public var failedWithoutExecutables: Bool {
+            exitCode != 0 && newCandidates.isEmpty
+        }
     }
 
     public let paths: AppPaths
@@ -286,6 +293,114 @@ public final class AppStore {
             prefixURL: prefixURL,
             exitCode: summary.exitCode,
             cleanReap: summary.reaperCleanShutdown,
+            isInnoSetup: installerService.isInnoSetupInstaller(installerURL: installerURL),
+            hasInnoextractTool: GameInstallerService.findInnoextractExecutable() != nil,
+            usedInnoextract: false,
+            newCandidates: newCandidates,
+            allUserExecutables: allUserExecutables
+        )
+    }
+
+    public func extractInnoSetupInstaller(
+        installerURL: URL,
+        target: InstallerBottleTarget,
+        installFolderName: String,
+        preferredTitle: String? = nil
+    ) async throws -> InstallerRunOutcome {
+        guard let innoextractURL = GameInstallerService.findInnoextractExecutable() else {
+            throw NotOverError.configurationInvalid(
+                reason: "Open-source 'innoextract' is not installed. Run 'brew install innoextract' and retry."
+            )
+        }
+
+        isBusy = true
+        isConsoleExpanded = true
+        consoleEntries.removeAll()
+        errorMessage = nil
+        defer { self.isBusy = false }
+
+        let installerService = GameInstallerService(paths: paths)
+        let bottle: BottleConfig
+        let prefixURL: URL
+
+        switch target {
+        case let .newBottle(name, engineId, windowsVersion):
+            let engine: EngineManifest
+            let engineRootURL: URL
+            if let engineId, let matched = engines.first(where: { $0.id == engineId }) {
+                (engine, engineRootURL) = (matched.manifest, matched.rootURL)
+            } else {
+                (engine, engineRootURL) = try await engineRegistry.defaultEngine()
+            }
+            let created = try bottleService.createBottle(
+                displayName: name,
+                engine: engine,
+                engineRootURL: engineRootURL,
+                windowsVersion: windowsVersion
+            )
+            bottle = created.config
+            prefixURL = created.prefixURL
+
+        case let .existingBottle(bottleId):
+            let loaded = try bottleService.loadBottle(id: bottleId)
+            bottle = loaded.config
+            prefixURL = loaded.prefixURL
+        }
+
+        let preSnapshot = installerService.snapshotDriveCExecutables(prefixURL: prefixURL)
+        let destDir = try installerService.defaultInstallTargetDirectory(
+            prefixURL: prefixURL,
+            title: installFolderName
+        )
+
+        statusMessage = "[INNOEXTRACT] Unpacking '\(installerURL.lastPathComponent)' into '\(destDir.lastPathComponent)'..."
+        let ts = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let logURL = paths.logsDirURL.appendingPathComponent("\(ts)-innoextract-\(bottle.bottleId.uuidString).log")
+        let logBuffer = LogRingBuffer(capacity: 2000, logFileURL: logURL)
+        await logBuffer.append(source: .supervisor, line: "[INNOEXTRACT] \(innoextractURL.path) -g -m -d \"\(destDir.path)\" \"\(installerURL.path)\"")
+
+        let forwardTask = Task { @MainActor in
+            for await entry in await logBuffer.subscribe() {
+                self.appendConsoleEntry(entry)
+            }
+        }
+
+        let exitCode = try await installerService.runInnoextract(
+            installerURL: installerURL,
+            destinationDirectoryURL: destDir,
+            innoextractURL: innoextractURL,
+            onOutputLine: { line in
+                Task {
+                    await logBuffer.append(source: .stdout, line: line)
+                }
+            }
+        )
+        await logBuffer.append(source: .supervisor, line: "[INNOEXTRACT] Exited with code \(exitCode)")
+        await logBuffer.finishAllStreams()
+        _ = await forwardTask.value
+
+        let newCandidates = installerService.diffAndRankNewExecutables(
+            before: preSnapshot,
+            in: prefixURL,
+            installerURL: installerURL,
+            preferredTitle: preferredTitle
+        )
+        let allUserExecutables = installerService.discoverAllUserExecutables(
+            in: prefixURL,
+            installerURL: installerURL,
+            preferredTitle: preferredTitle
+        )
+
+        await reloadAll()
+        statusMessage = "[INNOEXTRACT] Unpacked '\(installerURL.lastPathComponent)' (exit=\(exitCode), \(newCandidates.count) new exe(s))."
+        return InstallerRunOutcome(
+            bottle: bottle,
+            prefixURL: prefixURL,
+            exitCode: exitCode,
+            cleanReap: true,
+            isInnoSetup: true,
+            hasInnoextractTool: true,
+            usedInnoextract: true,
             newCandidates: newCandidates,
             allUserExecutables: allUserExecutables
         )

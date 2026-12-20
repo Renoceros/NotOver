@@ -24,7 +24,10 @@ struct RunInstallerSheet: View {
 
     @State private var isRunningInstaller: Bool = false
     @State private var installerError: String?
+    @State private var failedOutcome: AppStore.InstallerRunOutcome?
     @State private var runOutcome: AppStore.InstallerRunOutcome?
+    @State private var detectedInnoSetup: Bool = false
+    @State private var hasInnoextract: Bool = false
     @State private var showAllDriveCExecutables: Bool = false
     @State private var includeNoiseExecutables: Bool = false
 
@@ -67,6 +70,7 @@ struct RunInstallerSheet: View {
         .padding(20)
         .frame(width: 620)
         .onAppear {
+            hasInnoextract = (GameInstallerService.findInnoextractExecutable() != nil)
             if let preselectedBottleId {
                 bottleChoice = .existingBottle
                 selectedExistingBottleId = preselectedBottleId
@@ -88,11 +92,29 @@ struct RunInstallerSheet: View {
                 HStack {
                     TextField("Installer Path (.exe or .msi)", text: $installerPath)
                         .font(.body.monospaced())
+                        .onChange(of: installerPath) { _, newValue in
+                            refreshInstallerCapabilities(path: newValue)
+                        }
                     Button("Browse...") {
                         chooseInstallerFile()
                     }
                     .disabled(isRunningInstaller)
                     .help("Choose a Windows setup .exe or .msi installer via Finder")
+                }
+
+                if detectedInnoSetup {
+                    HStack(spacing: 8) {
+                        Text("[INNO SETUP DETECTED]")
+                            .font(.caption.monospaced().bold())
+                            .foregroundStyle(.blue)
+                        Text(
+                            hasInnoextract
+                                ? "Use 'Extract Directly (FOSS)' for multi-part GOG / Inno packages or if Wine setup crashes."
+                                : "Install 'innoextract' (brew install innoextract) for direct extraction if Wine setup fails."
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
                 }
 
                 TextField("Optional Installer Arguments (e.g. /SILENT)", text: $installerArgumentsText)
@@ -160,9 +182,40 @@ struct RunInstallerSheet: View {
             }
 
             if let installerError {
-                Text(installerError)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.red)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(installerError)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.red)
+
+                    HStack(spacing: 10) {
+                        Button("Show Console Logs") {
+                            store.isConsoleExpanded = true
+                        }
+                        .controlSize(.small)
+                        .help("Expand the Live Console Drawer to inspect Wine stdout/stderr details")
+
+                        if let failed = failedOutcome, failed.isInnoSetup, failed.hasInnoextractTool {
+                            Button("Extract Directly (innoextract)") {
+                                startInnoextractRun()
+                            }
+                            .controlSize(.small)
+                            .buttonStyle(.borderedProminent)
+                            .help("Unpack this Inno Setup / GOG installer natively into drive_c/Games using open-source innoextract")
+                        }
+
+                        if let failed = failedOutcome {
+                            Button("Inspect Bottle Anyway") {
+                                runOutcome = failed
+                                failedOutcome = nil
+                            }
+                            .controlSize(.small)
+                            .help("Open the executable picker for this bottle even though setup returned an error")
+                        }
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
             }
 
             HStack {
@@ -180,6 +233,19 @@ struct RunInstallerSheet: View {
                 Button("Cancel") { dismiss() }
                     .disabled(isRunningInstaller)
                     .help("Close without running the installer")
+
+                if detectedInnoSetup && hasInnoextract {
+                    Button("Extract Directly (FOSS)") {
+                        startInnoextractRun()
+                    }
+                    .disabled(
+                        isRunningInstaller
+                            || installerPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || store.engines.isEmpty
+                            || (bottleChoice == .existingBottle && selectedExistingBottleId == nil)
+                    )
+                    .help("Extract this Inno Setup / GOG installer directly into drive_c/Games using open-source innoextract (bypasses Wine 32-bit setup UI)")
+                }
 
                 Button("Run Installer") {
                     startInstallerRun()
@@ -352,6 +418,7 @@ struct RunInstallerSheet: View {
         }
         if panel.runModal() == .OK, let url = panel.url {
             installerPath = url.path
+            refreshInstallerCapabilities(path: url.path)
             if bottleName.isEmpty {
                 bottleName = deriveCleanBottleName(from: url)
             }
@@ -399,6 +466,7 @@ struct RunInstallerSheet: View {
         }
 
         installerError = nil
+        failedOutcome = nil
         isRunningInstaller = true
 
         Task {
@@ -410,6 +478,16 @@ struct RunInstallerSheet: View {
                     target: target,
                     preferredTitle: cleanTitle
                 )
+                if outcome.failedWithoutExecutables {
+                    // Reuse the provisioned bottle if user switches to direct extraction or retries.
+                    bottleChoice = .existingBottle
+                    selectedExistingBottleId = outcome.bottle.bottleId
+                    failedOutcome = outcome
+                    installerError = outcome.isInnoSetup
+                        ? "Wine setup exited with code \(outcome.exitCode) before installing files (check Live Console Logs — 32-bit WoW64 Inno installers can hit wow64cpu stack overflow on Wine osx64)."
+                        : "Installer exited with code \(outcome.exitCode) and no new executables were found in drive_c. Inspect the Live Console Drawer for details."
+                    return
+                }
                 runOutcome = outcome
                 if let best = outcome.newCandidates.first(where: \.isLikelyGameExecutable)
                     ?? outcome.newCandidates.first
@@ -422,6 +500,70 @@ struct RunInstallerSheet: View {
         }
     }
 
+    private func startInnoextractRun() {
+        let trimmedPath = installerPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPath.isEmpty else { return }
+
+        let url = URL(fileURLWithPath: trimmedPath)
+        let cleanTitle = bottleName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? deriveCleanBottleName(from: url)
+            : bottleName.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let target: AppStore.InstallerBottleTarget
+        if bottleChoice == .existingBottle, let existingId = selectedExistingBottleId {
+            target = .existingBottle(bottleId: existingId)
+        } else {
+            let eng = selectedEngineId.isEmpty ? nil : selectedEngineId
+            target = .newBottle(
+                name: "\(cleanTitle) Bottle",
+                engineId: eng,
+                windowsVersion: windowsVersion
+            )
+        }
+
+        installerError = nil
+        failedOutcome = nil
+        isRunningInstaller = true
+
+        Task {
+            defer { isRunningInstaller = false }
+            do {
+                let outcome = try await store.extractInnoSetupInstaller(
+                    installerURL: url,
+                    target: target,
+                    installFolderName: cleanTitle,
+                    preferredTitle: cleanTitle
+                )
+                if outcome.failedWithoutExecutables {
+                    bottleChoice = .existingBottle
+                    selectedExistingBottleId = outcome.bottle.bottleId
+                    failedOutcome = outcome
+                    installerError = "innoextract exited with code \(outcome.exitCode) and extracted no executables."
+                    return
+                }
+                runOutcome = outcome
+                if let best = outcome.newCandidates.first(where: \.isLikelyGameExecutable)
+                    ?? outcome.newCandidates.first
+                    ?? outcome.allUserExecutables.first(where: \.isLikelyGameExecutable) {
+                    selectCandidate(best)
+                }
+            } catch {
+                installerError = error.localizedDescription
+            }
+        }
+    }
+
+    private func refreshInstallerCapabilities(path: String) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            detectedInnoSetup = false
+            return
+        }
+        hasInnoextract = (GameInstallerService.findInnoextractExecutable() != nil)
+        detectedInnoSetup = GameInstallerService(paths: store.paths)
+            .isInnoSetupInstaller(installerURL: URL(fileURLWithPath: trimmed))
+    }
+
     private func skipToExecutableSelection(bottleId: UUID) {
         guard let bottle = store.bottles.first(where: { $0.bottleId == bottleId }),
               let discovered = store.discoverBottleExecutables(bottleId: bottleId) else {
@@ -432,6 +574,9 @@ struct RunInstallerSheet: View {
             prefixURL: discovered.prefixURL,
             exitCode: 0,
             cleanReap: true,
+            isInnoSetup: detectedInnoSetup,
+            hasInnoextractTool: hasInnoextract,
+            usedInnoextract: false,
             newCandidates: discovered.candidates,
             allUserExecutables: discovered.candidates
         )
@@ -451,6 +596,9 @@ struct RunInstallerSheet: View {
             prefixURL: discovered.prefixURL,
             exitCode: runOutcome?.exitCode ?? 0,
             cleanReap: runOutcome?.cleanReap ?? true,
+            isInnoSetup: detectedInnoSetup,
+            hasInnoextractTool: hasInnoextract,
+            usedInnoextract: runOutcome?.usedInnoextract ?? false,
             newCandidates: discovered.candidates,
             allUserExecutables: discovered.candidates
         )
@@ -459,7 +607,10 @@ struct RunInstallerSheet: View {
 
     private func selectCandidate(_ candidate: InstallerExecutableCandidate) {
         selectedExecutablePath = candidate.url.path
-        if displayTitle.isEmpty || runOutcome != nil {
+        let trimmedBottle = bottleName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedBottle.isEmpty && displayTitle.isEmpty {
+            displayTitle = trimmedBottle
+        } else if displayTitle.isEmpty || runOutcome != nil {
             displayTitle = candidate.displayName
         }
         runLiveInspect(path: candidate.url.path, engineId: runOutcome?.bottle.engineId)

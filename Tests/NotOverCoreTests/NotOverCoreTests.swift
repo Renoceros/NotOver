@@ -808,6 +808,14 @@ struct NotOverCoreTests {
             try Data("MSI".utf8).write(to: patchMsi)
 
             let installerService = GameInstallerService(paths: paths)
+            #expect(installerService.isInnoSetupInstaller(installerURL: setupExe) == false)
+            let fakeInnoExe = installerDir.appendingPathComponent("setup_inno.exe")
+            try Data("MZ...Inno Setup Setup Data (5.6.2)".utf8).write(to: fakeInnoExe)
+            #expect(installerService.isInnoSetupInstaller(installerURL: fakeInnoExe) == true)
+
+            let defaultTarget = try installerService.defaultInstallTargetDirectory(prefixURL: prefixURL, title: "Factorio: Space Age")
+            #expect(defaultTarget.lastPathComponent == "Factorio- Space Age")
+
             let before = installerService.snapshotDriveCExecutables(prefixURL: prefixURL)
             #expect(before.executables.keys.contains { $0.hasSuffix("old_app.exe") })
             #expect(!before.executables.keys.contains { $0.hasSuffix("explorer.exe") })
@@ -855,9 +863,11 @@ struct NotOverCoreTests {
             let mainExe = gameInstallDir.appendingPathComponent("hollow_knight.exe")
             let uninsExe = gameInstallDir.appendingPathComponent("unins000.exe")
             let crashExe = gameInstallDir.appendingPathComponent("UnityCrashHandler64.exe")
+            let scriptInterpExe = gameInstallDir.appendingPathComponent("scriptinterpreter.exe")
             try Data(repeating: 0x41, count: 600_000).write(to: mainExe)
             try Data("MZ".utf8).write(to: uninsExe)
             try Data("MZ".utf8).write(to: crashExe)
+            try Data("MZ".utf8).write(to: scriptInterpExe)
 
             let candidates = installerService.diffAndRankNewExecutables(
                 before: before,
@@ -865,12 +875,12 @@ struct NotOverCoreTests {
                 installerURL: setupExe,
                 preferredTitle: "Hollow Knight"
             )
-            #expect(candidates.count == 3)
+            #expect(candidates.count == 4)
             #expect(candidates.first?.url.lastPathComponent == "hollow_knight.exe")
             #expect(candidates.first?.isLikelyGameExecutable == true)
             #expect(candidates.first?.displayName == "Hollow Knight")
             let helpers = candidates.filter { !$0.isLikelyGameExecutable }.map(\.url.lastPathComponent)
-            #expect(Set(helpers) == Set(["unins000.exe", "UnityCrashHandler64.exe"]))
+            #expect(Set(helpers) == Set(["unins000.exe", "UnityCrashHandler64.exe", "scriptinterpreter.exe"]))
         }
     }
 }

@@ -74,13 +74,122 @@ public struct GameInstallerService: Sendable {
         "reporter",
         "autorun",
         "touchup",
-        "cleanup"
+        "cleanup",
+        "scriptinterpreter"
     ]
 
     public let paths: AppPaths
 
     public init(paths: AppPaths = AppPaths()) {
         self.paths = paths
+    }
+
+    /// Returns `true` when the given Windows `.exe` contains an Inno Setup signature in its headers/stub.
+    public func isInnoSetupInstaller(installerURL: URL) -> Bool {
+        let stdURL = installerURL.standardizedFileURL
+        guard let handle = try? FileHandle(forReadingFrom: stdURL) else {
+            return false
+        }
+        defer { try? handle.close() }
+        guard let headData = try? handle.read(upToCount: 2 * 1024 * 1024) else {
+            return false
+        }
+        return headData.range(of: Data("Inno Setup".utf8)) != nil
+            || headData.range(of: Data("My Inno Setup".utf8)) != nil
+    }
+
+    /// Locates open-source `innoextract` on Homebrew/system paths if installed.
+    public static func findInnoextractExecutable() -> URL? {
+        let fm = FileManager.default
+        let candidates = [
+            "/opt/homebrew/bin/innoextract",
+            "/usr/local/bin/innoextract"
+        ]
+        for path in candidates where fm.isExecutableFile(atPath: path) {
+            return URL(fileURLWithPath: path)
+        }
+        let envPaths = (ProcessInfo.processInfo.environment["PATH"] ?? "")
+            .split(separator: ":")
+            .map { URL(fileURLWithPath: String($0), isDirectory: true).appendingPathComponent("innoextract") }
+        for url in envPaths where fm.isExecutableFile(atPath: url.path) {
+            return url
+        }
+        return nil
+    }
+
+    /// Computes a safe containment-checked installation directory under `prefix/drive_c/Games/`.
+    public func defaultInstallTargetDirectory(prefixURL: URL, title: String) throws -> URL {
+        let cleaned = title
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        let folderName = cleaned.isEmpty ? "InstalledGame" : cleaned
+        let driveCURL = prefixURL.standardizedFileURL.appendingPathComponent("drive_c", isDirectory: true)
+        let gamesURL = driveCURL.appendingPathComponent("Games", isDirectory: true)
+        let targetURL = gamesURL.appendingPathComponent(folderName, isDirectory: true).standardizedFileURL
+        try paths.validateContainment(candidateURL: targetURL, inside: driveCURL)
+        return targetURL
+    }
+
+    /// Unpacks an Inno Setup / GOG multi-part installer natively via open-source `innoextract`
+    /// without invoking Wine's 32-bit `wow64cpu` setup wizard.
+    public func runInnoextract(
+        installerURL: URL,
+        destinationDirectoryURL: URL,
+        innoextractURL: URL,
+        onOutputLine: (@Sendable (String) -> Void)? = nil
+    ) async throws -> Int32 {
+        let stdInstallerURL = installerURL.standardizedFileURL
+        let stdDestURL = destinationDirectoryURL.standardizedFileURL
+        guard FileManager.default.fileExists(atPath: stdInstallerURL.path) else {
+            throw NotOverError.fileNotFound(path: stdInstallerURL.path)
+        }
+        guard FileManager.default.isExecutableFile(atPath: innoextractURL.path) else {
+            throw NotOverError.fileNotFound(path: innoextractURL.path)
+        }
+
+        try FileManager.default.createDirectory(at: stdDestURL, withIntermediateDirectories: true)
+
+        return try await Task.detached(priority: .userInitiated) {
+            let process = Process()
+            process.executableURL = innoextractURL
+            process.currentDirectoryURL = stdInstallerURL.deletingLastPathComponent()
+            process.arguments = [
+                "--exclude-temp",
+                "--gog",
+                "--color=0",
+                "--progress=0",
+                "--output-dir",
+                stdDestURL.path,
+                stdInstallerURL.path
+            ]
+
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+
+            let handle = pipe.fileHandleForReading
+            handle.readabilityHandler = { fileHandle in
+                let data = fileHandle.availableData
+                guard !data.isEmpty else { return }
+                let text = String(decoding: data, as: UTF8.self)
+                for line in text.split(whereSeparator: \.isNewline) where !line.isEmpty {
+                    onOutputLine?(String(line))
+                }
+            }
+
+            try process.run()
+            process.waitUntilExit()
+            handle.readabilityHandler = nil
+            let trailing = handle.readDataToEndOfFile()
+            if !trailing.isEmpty {
+                let text = String(decoding: trailing, as: UTF8.self)
+                for line in text.split(whereSeparator: \.isNewline) where !line.isEmpty {
+                    onOutputLine?(String(line))
+                }
+            }
+            return process.terminationStatus
+        }.value
     }
 
     /// Synthesizes a `LaunchPlan` for a Windows `.exe` or `.msi` installer without disabling `Z:\` quarantine.
@@ -394,8 +503,15 @@ public struct GameInstallerService: Sendable {
         if parts.count >= 2 {
             let parent = parts[parts.count - 2]
             let lowerParent = parent.lowercased()
-            if !["program files", "program files (x86)", "gog games", "games", "bin", "win64", "win32", "binaries", "x64", "x86"].contains(lowerParent) {
+            if !["program files", "program files (x86)", "gog games", "games", "bin", "win64", "win32", "binaries", "x64", "x86", "app"].contains(lowerParent) {
                 return parent
+            }
+            if parts.count >= 3 {
+                let grandParent = parts[parts.count - 3]
+                let lowerGrand = grandParent.lowercased()
+                if !["program files", "program files (x86)", "gog games", "games", "bin", "win64", "win32", "binaries", "x64", "x86"].contains(lowerGrand) {
+                    return grandParent
+                }
             }
         }
         return exeBase

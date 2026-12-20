@@ -11,6 +11,10 @@ struct NotOverApplication: App {
             RootWorkspaceView(store: store)
                 .frame(minWidth: 980, minHeight: 640)
                 .task {
+                    if let logoURL = Bundle.main.url(forResource: "NotOverLogo", withExtension: "png"),
+                       let img = NSImage(contentsOf: logoURL) {
+                        NSApplication.shared.applicationIconImage = img
+                    }
                     await store.reloadAll()
                 }
         }
@@ -253,9 +257,20 @@ struct EmptyLibraryStateView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: "cpu")
-                .font(.system(size: 42))
-                .foregroundStyle(.secondary)
+            if let logoURL = Bundle.main.url(forResource: "NotOverLogo", withExtension: "png"),
+               let nsImg = NSImage(contentsOf: logoURL) {
+                Image(nsImage: nsImg)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 72, height: 72)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+            } else {
+                Image(systemName: "cpu")
+                    .font(.system(size: 42))
+                    .foregroundStyle(.secondary)
+            }
 
             Text("NotOver Zero-VM Orchestrator")
                 .font(.title2.bold())

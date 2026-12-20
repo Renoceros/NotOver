@@ -54,7 +54,8 @@ let package = Package(
                 "NotOverCore",
                 "NotOverRuntime",
                 "NotOverBridges"
-            ]
+            ],
+            exclude: ["Resources"]
         ),
         .testTarget(
             name: "NotOverModelsTests",

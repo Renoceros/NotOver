@@ -76,7 +76,7 @@ struct NotOverCLIEntry {
           notover game list
           notover game add --title <title> --exe <path> [--bottle <uuid>] [--steam-appid <id>] [--rung <0..5>]
           notover game delete <game-uuid>
-          notover install <path-to-installer> [--bottle <uuid> | --name <bottle-name> --engine <id> --win win10|win11|win7] [--title <title>] [--rung <0..5>] [--steam-appid <id>] [--auto-add] [--trace] [-- <installer-args>...]
+          notover install <path-to-installer> [--bottle <uuid> | --name <bottle-name> --engine <id> --win win10|win11|win7] [--title <title>] [--rung <0..5>] [--steam-appid <id>] [--innoextract] [--auto-add] [--trace] [-- <installer-args>...]
           notover run <game-uuid-or-title> [--metal-hud] [--backend <id>] [--icd <id>] [--trace] [--timeout <sec>] [--record-benchmark] [-- <exe-args>...]
           notover export-app <game-uuid-or-title> [--out <dir>]
           notover steam list
@@ -579,44 +579,77 @@ struct NotOverCLIEntry {
         }
 
         let preSnapshot = installerService.snapshotDriveCExecutables(prefixURL: prefixURL)
-        let prepared = try installerService.synthesizeInstallerLaunchPlan(
-            installerURL: installerURL,
-            additionalArguments: passThroughArgs,
-            bottle: &bottle,
-            prefixURL: prefixURL,
-            engine: engine,
-            engineRootURL: engineRootURL,
-            bottleService: bottleService
-        )
-        var effectivePlan = prepared.plan
+        let preferredTitle = flagValue("--title", in: cliArgs)
         let traceLogs = cliArgs.contains("--trace")
-        if traceLogs {
-            effectivePlan.environment["WINEDEBUG"] = "+err,+warn"
-        }
-        try bottleService.saveBottle(bottle)
 
-        print("[INSTALLER] Launching '\(installerURL.lastPathComponent)' inside bottle '\(bottle.displayName)' (\(bottle.bottleId.uuidString))")
-        let logBuffer = LogRingBuffer(capacity: 2000)
-        let streamTask: Task<Void, Never>? = traceLogs ? Task {
-            for await entry in await logBuffer.subscribe() {
-                print("[\(entry.source.rawValue.uppercased())] \(entry.line)")
+        if cliArgs.contains("--innoextract") {
+            guard let innoextractURL = GameInstallerService.findInnoextractExecutable() else {
+                throw NotOverError.configurationInvalid(
+                    reason: "Open-source 'innoextract' is not installed. Run 'brew install innoextract'."
+                )
             }
-        } : nil
-
-        let summary = try await WineProcessSupervisor().execute(plan: effectivePlan, logBuffer: logBuffer)
-        _ = await streamTask?.value
-
-        if prepared.mappedTemporaryInstallerDrive {
-            try? installerService.cleanupTemporaryInstallerDriveMapping(
+            let folderTitle = preferredTitle ?? installerURL.deletingPathExtension().lastPathComponent
+            let destDir = try installerService.defaultInstallTargetDirectory(prefixURL: prefixURL, title: folderTitle)
+            print("[INNOEXTRACT] Unpacking '\(installerURL.lastPathComponent)' into '\(destDir.path)'...")
+            let outputCallback: (@Sendable (String) -> Void)?
+            if traceLogs {
+                outputCallback = { line in
+                    print("[INNOEXTRACT] \(line)")
+                }
+            } else {
+                outputCallback = nil
+            }
+            let exitCode = try await installerService.runInnoextract(
+                installerURL: installerURL,
+                destinationDirectoryURL: destDir,
+                innoextractURL: innoextractURL,
+                onOutputLine: outputCallback
+            )
+            print("[INNOEXTRACT] Finished exit=\(exitCode)")
+            if exitCode != 0 {
+                throw NotOverError.configurationInvalid(reason: "innoextract failed with exit code \(exitCode).")
+            }
+        } else {
+            let prepared = try installerService.synthesizeInstallerLaunchPlan(
+                installerURL: installerURL,
+                additionalArguments: passThroughArgs,
                 bottle: &bottle,
                 prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRootURL,
                 bottleService: bottleService
             )
+            var effectivePlan = prepared.plan
+            if traceLogs {
+                effectivePlan.environment["WINEDEBUG"] = "+err,+warn"
+            }
+            try bottleService.saveBottle(bottle)
+
+            print("[INSTALLER] Launching '\(installerURL.lastPathComponent)' inside bottle '\(bottle.displayName)' (\(bottle.bottleId.uuidString))")
+            let logBuffer = LogRingBuffer(capacity: 2000)
+            let streamTask: Task<Void, Never>? = traceLogs ? Task {
+                for await entry in await logBuffer.subscribe() {
+                    print("[\(entry.source.rawValue.uppercased())] \(entry.line)")
+                }
+            } : nil
+
+            let summary = try await WineProcessSupervisor().execute(plan: effectivePlan, logBuffer: logBuffer)
+            _ = await streamTask?.value
+
+            if prepared.mappedTemporaryInstallerDrive {
+                try? installerService.cleanupTemporaryInstallerDriveMapping(
+                    bottle: &bottle,
+                    prefixURL: prefixURL,
+                    bottleService: bottleService
+                )
+            }
+
+            print("[INSTALLER] Finished exit=\(summary.exitCode) duration=\(summary.wallClockDurationMs)ms cleanReap=\(summary.reaperCleanShutdown)")
+            if summary.exitCode != 0 && installerService.isInnoSetupInstaller(installerURL: installerURL) {
+                print("[HINT] Inno Setup detected and Wine setup exited \(summary.exitCode). Retry with '--innoextract --bottle \(bottle.bottleId.uuidString)' to unpack natively.")
+            }
         }
 
-        print("[INSTALLER] Finished exit=\(summary.exitCode) duration=\(summary.wallClockDurationMs)ms cleanReap=\(summary.reaperCleanShutdown)")
-
-        let preferredTitle = flagValue("--title", in: cliArgs)
         let newCandidates = installerService.diffAndRankNewExecutables(
             before: preSnapshot,
             in: prefixURL,

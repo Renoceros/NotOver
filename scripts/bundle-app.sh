@@ -29,6 +29,17 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_DIR/NotOverApp" "$MACOS_DIR/NotOverApp"
 cp "$BIN_DIR/notover" "$MACOS_DIR/notover"
 cp "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist" "$RESOURCES_DIR/entitlements.RuntimeHost.plist"
+cp "$REPO_ROOT/Sources/NotOverApp/Resources/NotOverLogo.png" "$RESOURCES_DIR/NotOverLogo.png"
+
+XCASSETS_DIR="$REPO_ROOT/Sources/NotOverApp/Resources/Assets.xcassets"
+if [[ -d "$XCASSETS_DIR" ]] && xcrun --find actool >/dev/null 2>&1; then
+  xcrun actool "$XCASSETS_DIR" \
+    --compile "$RESOURCES_DIR" \
+    --platform macosx \
+    --minimum-deployment-target 26.0 \
+    --app-icon AppIcon \
+    --output-partial-info-plist "$REPO_ROOT/build/assetcatalog_generated_info.plist" >/dev/null
+fi
 
 cat > "$CONTENTS_DIR/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -41,6 +52,10 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
   <string>NotOver</string>
   <key>CFBundleExecutable</key>
   <string>NotOverApp</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundleIconName</key>
+  <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>dev.notover.app</string>
   <key>CFBundleInfoDictionaryVersion</key>
