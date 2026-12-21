@@ -7,6 +7,8 @@ struct GameInspectorView: View {
     let game: GameProfile
     @State private var showEnvPreview = false
     @State private var showBottleSettings = false
+    @State private var showEditGame = false
+    @State private var showExportRecipe = false
 
     private var isRunning: Bool {
         store.runningGameIds.contains(game.gameId)
@@ -37,6 +39,12 @@ struct GameInspectorView: View {
         .navigationTitle(game.title)
         .sheet(isPresented: $showBottleSettings) {
             BottleSettingsSheet(store: store, game: game)
+        }
+        .sheet(isPresented: $showEditGame) {
+            EditGameSheet(store: store, game: game)
+        }
+        .sheet(isPresented: $showExportRecipe) {
+            ExportRecipeSheet(store: store, game: game)
         }
     }
 
@@ -117,6 +125,14 @@ struct GameInspectorView: View {
                 }
 
                 Button {
+                    showEditGame = true
+                } label: {
+                    Label("Edit", systemImage: "pencil")
+                }
+                .disabled(isRunning)
+                .help("Customize title, game icon, executable path, launch arguments, and environment overrides")
+
+                Button {
                     showBottleSettings = true
                 } label: {
                     Label("Display & Bottle", systemImage: "slider.horizontal.3")
@@ -124,12 +140,21 @@ struct GameInspectorView: View {
                 .disabled(isRunning)
                 .help("Configure this game's APFS bottle: Retina 2x / 192 DPI scaling, Engine Bundle, Windows version, sync mode, and dependency verbs")
 
-                Button {
-                    store.exportAppShortcut(for: game)
+                Menu {
+                    Button {
+                        showExportRecipe = true
+                    } label: {
+                        Label("Share / Export .notover...", systemImage: "square.and.arrow.up")
+                    }
+                    Button {
+                        store.exportAppShortcut(for: game)
+                    } label: {
+                        Label("Export .app Shortcut", systemImage: "arrow.up.forward.app")
+                    }
                 } label: {
-                    Label("Export .app", systemImage: "arrow.up.forward.app")
+                    Label("Share", systemImage: "square.and.arrow.up")
                 }
-                .help("Create a lightweight ~8 KB Spotlight/Dock launcher shortcut in ~/Applications/NotOver Games/ (does not copy game files)")
+                .help("Export a shareable .notover recipe/bundle for friends, or create a Spotlight .app launcher")
 
                 Button(role: .destructive) {
                     Task {

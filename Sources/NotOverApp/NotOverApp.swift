@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import NotOverModels
 
 @main
@@ -41,6 +42,7 @@ struct RootWorkspaceView: View {
     @State private var showAddLocalSheet = false
     @State private var showRunInstallerSheet = false
     @State private var showSteamDepotSheet = false
+    @State private var showImportRecipeSheet = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -91,6 +93,13 @@ struct RootWorkspaceView: View {
                 .help("Download a Windows Steam game depot directly via DepotDownloader QR login without touching macOS Steam")
 
                 Button {
+                    showImportRecipeSheet = true
+                } label: {
+                    Label("Import .notover", systemImage: "square.and.arrow.down")
+                }
+                .help("Import a shared .notover bundle or .notover.json recipe and provision a bottle automatically")
+
+                Button {
                     Task { await store.reloadAll() }
                 } label: {
                     Label("Reload", systemImage: "arrow.clockwise")
@@ -106,6 +115,31 @@ struct RootWorkspaceView: View {
         }
         .sheet(isPresented: $showSteamDepotSheet) {
             InstallSteamDepotSheet(store: store)
+        }
+        .sheet(isPresented: $showImportRecipeSheet, onDismiss: {
+            store.pendingImportURL = nil
+        }) {
+            ImportRecipeSheet(store: store, initialFileURL: store.pendingImportURL)
+        }
+        .onOpenURL { url in
+            let ext = url.pathExtension.lowercased()
+            if ext == "notover" || ext == "json" {
+                store.pendingImportURL = url
+                showImportRecipeSheet = true
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            guard let provider = providers.first else { return false }
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url else { return }
+                let ext = url.pathExtension.lowercased()
+                guard ext == "notover" || ext == "json" else { return }
+                Task { @MainActor in
+                    store.pendingImportURL = url
+                    showImportRecipeSheet = true
+                }
+            }
+            return true
         }
     }
 }

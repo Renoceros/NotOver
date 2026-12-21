@@ -10,6 +10,8 @@ struct GamesLibraryView: View {
 
     @State private var searchText: String = ""
     @State private var bottleSettingsGame: GameProfile?
+    @State private var editingGame: GameProfile?
+    @State private var exportingGame: GameProfile?
     @State private var selectedDetailGameId: UUID?
     @State private var hoveredGameId: UUID?
 
@@ -76,6 +78,12 @@ struct GamesLibraryView: View {
                                         onOpenBottleSettings: {
                                             bottleSettingsGame = game
                                         },
+                                        onEditGame: {
+                                            editingGame = game
+                                        },
+                                        onExportRecipe: {
+                                            exportingGame = game
+                                        },
                                         onExportApp: {
                                             store.exportAppShortcut(for: game)
                                         },
@@ -106,6 +114,12 @@ struct GamesLibraryView: View {
         }
         .sheet(item: $bottleSettingsGame) { game in
             BottleSettingsSheet(store: store, game: game)
+        }
+        .sheet(item: $editingGame) { game in
+            EditGameSheet(store: store, game: game)
+        }
+        .sheet(item: $exportingGame) { game in
+            ExportRecipeSheet(store: store, game: game)
         }
     }
 
@@ -173,6 +187,8 @@ private struct GameGridCard: View {
     let onOpenDetail: () -> Void
     let onToggleRun: () -> Void
     let onOpenBottleSettings: () -> Void
+    let onEditGame: () -> Void
+    let onExportRecipe: () -> Void
     let onExportApp: () -> Void
     let onDelete: () -> Void
 
@@ -217,11 +233,21 @@ private struct GameGridCard: View {
                                 Label("Open Details", systemImage: "info.circle")
                             }
                             Button {
+                                onEditGame()
+                            } label: {
+                                Label("Edit Title, Icon & Launch...", systemImage: "pencil")
+                            }
+                            Button {
                                 onOpenBottleSettings()
                             } label: {
                                 Label("Display & Bottle Settings...", systemImage: "slider.horizontal.3")
                             }
                             .disabled(isRunning)
+                            Button {
+                                onExportRecipe()
+                            } label: {
+                                Label("Share / Export .notover...", systemImage: "square.and.arrow.up")
+                            }
                             Button {
                                 onExportApp()
                             } label: {
@@ -241,8 +267,9 @@ private struct GameGridCard: View {
                                 .foregroundStyle(.white, Color.black.opacity(0.45))
                         }
                         .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
                         .fixedSize()
-                        .help("Game actions and bottle settings")
+                        .help("Game actions, customization, and sharing")
                     }
 
                     Spacer()
@@ -322,10 +349,16 @@ private struct GameGridCard: View {
             Button("Open Details") {
                 onOpenDetail()
             }
+            Button("Edit Title, Icon & Launch...") {
+                onEditGame()
+            }
             Button("Display & Bottle Settings...") {
                 onOpenBottleSettings()
             }
             .disabled(isRunning)
+            Button("Share / Export .notover...") {
+                onExportRecipe()
+            }
             Button("Export .app Shortcut") {
                 onExportApp()
             }

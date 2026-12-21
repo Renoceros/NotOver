@@ -68,6 +68,42 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
   <string>${APP_VERSION}</string>
   <key>CFBundleVersion</key>
   <string>1</string>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>NotOver Game Package</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Owner</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>dev.notover.package</string>
+      </array>
+    </dict>
+  </array>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key>
+      <string>dev.notover.package</string>
+      <key>UTTypeDescription</key>
+      <string>NotOver Portable Game Package</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>com.pkware.zip-archive</string>
+        <string>public.data</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>notover</string>
+        </array>
+      </dict>
+    </dict>
+  </array>
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.games</string>
   <key>LSMinimumSystemVersion</key>

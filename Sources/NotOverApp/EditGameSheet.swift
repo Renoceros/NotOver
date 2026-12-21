@@ -1,0 +1,228 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+import NotOverModels
+
+/// Sheet allowing users to customize a game's display title, icon artwork, launch arguments, and env overrides.
+struct EditGameSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Bindable var store: AppStore
+    let game: GameProfile
+
+    @State private var title: String = ""
+    @State private var executablePath: String = ""
+    @State private var launchArgsText: String = ""
+    @State private var envText: String = ""
+    @State private var pickedIconURL: URL?
+    @State private var pickedIconPreview: NSImage?
+    @State private var resetCustomIcon: Bool = false
+    @State private var isSaving: Bool = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Edit Game — \(game.title)")
+                .font(.title3.bold())
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 12) {
+                GridRow {
+                    Text("Game Icon")
+                        .foregroundStyle(.secondary)
+                        .gridColumnAlignment(.trailing)
+                    HStack(spacing: 14) {
+                        Group {
+                            if let preview = pickedIconPreview {
+                                Image(nsImage: preview)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 56, height: 56)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            } else if resetCustomIcon {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(Color.accentColor.opacity(0.15))
+                                    Image(systemName: "arrow.counterclockwise")
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                                .frame(width: 56, height: 56)
+                            } else {
+                                GameIconView(game: game, size: 56)
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Button("Choose Image...") {
+                                    chooseIconImage()
+                                }
+                                .controlSize(.small)
+                                .help("Pick a custom .png, .jpg, .icns, or .ico image for this game card")
+
+                                Button("Reset to Auto") {
+                                    pickedIconURL = nil
+                                    pickedIconPreview = nil
+                                    resetCustomIcon = true
+                                }
+                                .controlSize(.small)
+                                .disabled(game.customIconPath == nil && pickedIconURL == nil)
+                                .help("Revert back to the automatic Steam or embedded .exe icon")
+                            }
+                            Text("Custom icon is saved inside your NotOver profile directory.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                GridRow {
+                    Text("Display Title")
+                        .foregroundStyle(.secondary)
+                    TextField("Game Title", text: $title)
+                        .textFieldStyle(.roundedBorder)
+                        .help("Friendly display title shown in the Games grid and Launcher")
+                }
+
+                GridRow {
+                    Text("Executable")
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        TextField("/path/to/game.exe", text: $executablePath)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.caption.monospaced())
+                        Button("Browse...") {
+                            chooseExecutable()
+                        }
+                        .controlSize(.small)
+                        .fixedSize()
+                        .help("Relocate the target Windows .exe path")
+                    }
+                }
+
+                GridRow {
+                    Text("Launch Args")
+                        .foregroundStyle(.secondary)
+                    TextField("e.g. --force-opengl --in-process-gpu", text: $launchArgsText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                        .help("Space-separated command-line flags passed to the Windows executable")
+                }
+
+                GridRow {
+                    Text("Env Overrides")
+                        .foregroundStyle(.secondary)
+                    TextEditor(text: $envText)
+                        .font(.caption.monospaced())
+                        .frame(height: 68)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(Color.primary.opacity(0.15), lineWidth: 1)
+                        )
+                        .help("Optional KEY=VALUE pairs, one per line")
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .help("Discard changes")
+
+                Button("Save Changes") {
+                    isSaving = true
+                    let parsedArgs = Self.parseArguments(launchArgsText)
+                    let parsedEnv = Self.parseEnvironment(envText)
+                    let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let exeURL = URL(fileURLWithPath: executablePath.trimmingCharacters(in: .whitespacesAndNewlines))
+                    Task {
+                        await store.updateGameDetails(
+                            game: game,
+                            title: cleanTitle.isEmpty ? game.title : cleanTitle,
+                            executableURL: exeURL,
+                            launchArguments: parsedArgs,
+                            environmentOverrides: parsedEnv,
+                            newIconURL: pickedIconURL,
+                            resetCustomIcon: resetCustomIcon
+                        )
+                        isSaving = false
+                        dismiss()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isSaving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help("Persist title, custom icon, executable path, and launch flags")
+            }
+        }
+        .padding(24)
+        .frame(width: 600)
+        .onAppear {
+            title = game.title
+            executablePath = game.executablePath
+            launchArgsText = (game.launchArguments ?? []).map { $0.contains(" ") ? "\"\($0)\"" : $0 }.joined(separator: " ")
+            if let env = game.environmentOverrides, !env.isEmpty {
+                envText = env.keys.sorted().map { "\($0)=\(env[$0] ?? "")" }.joined(separator: "\n")
+            }
+        }
+    }
+
+    private func chooseIconImage() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.png, .jpeg, .icns, UTType(filenameExtension: "ico") ?? .image]
+        panel.prompt = "Select Icon"
+        if panel.runModal() == .OK, let url = panel.url, let img = NSImage(contentsOf: url) {
+            pickedIconURL = url
+            pickedIconPreview = img
+            resetCustomIcon = false
+        }
+    }
+
+    private func chooseExecutable() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Select .exe"
+        if panel.runModal() == .OK, let url = panel.url {
+            executablePath = url.path
+        }
+    }
+
+    static func parseArguments(_ raw: String) -> [String] {
+        var result: [String] = []
+        var current = ""
+        var inQuotes = false
+        for ch in raw {
+            if ch == "\"" {
+                inQuotes.toggle()
+            } else if ch.isWhitespace && !inQuotes {
+                if !current.isEmpty {
+                    result.append(current)
+                    current = ""
+                }
+            } else {
+                current.append(ch)
+            }
+        }
+        if !current.isEmpty {
+            result.append(current)
+        }
+        return result
+    }
+
+    static func parseEnvironment(_ raw: String) -> [String: String] {
+        var map: [String: String] = [:]
+        for line in raw.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty, let eq = trimmed.firstIndex(of: "=") else { continue }
+            let key = String(trimmed[..<eq]).trimmingCharacters(in: .whitespaces)
+            let val = String(trimmed[trimmed.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+            if !key.isEmpty {
+                map[key] = val
+            }
+        }
+        return map
+    }
+}

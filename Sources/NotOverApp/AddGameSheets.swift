@@ -14,6 +14,8 @@ struct AddLocalExecutableSheet: View {
     @State private var selectedEngineId: String = ""
     @State private var previewMeta: PEMetadata?
     @State private var previewRoute: GraphicsRoute?
+    @State private var detectedSidecar: NotOverRecipe?
+    @State private var applySidecar: Bool = true
     @State private var inspectError: String?
 
     var body: some View {
@@ -100,6 +102,26 @@ struct AddLocalExecutableSheet: View {
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+
+                if let sidecar = detectedSidecar {
+                    HStack(spacing: 10) {
+                        Image(systemName: "doc.badge.gearshape.fill")
+                            .foregroundStyle(.green)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Sidecar Recipe Detected: \(sidecar.title)")
+                                .font(.caption.bold())
+                            Text("\(sidecar.launchConfig.graphicsRoute.backend.displayLabel) · \(sidecar.bottleTemplate.displayConfig.retinaMode ? "Retina" : "Standard") \(sidecar.bottleTemplate.displayConfig.dpi) DPI")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Toggle("Apply", isOn: $applySidecar)
+                            .labelsHidden()
+                            .help("Automatically apply the sidecar notover-recipe.json settings beside this executable")
+                    }
+                    .padding(10)
+                    .background(Color.green.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+                }
             } else if let err = inspectError {
                 Text(err)
                     .font(.caption.monospaced())
@@ -117,13 +139,20 @@ struct AddLocalExecutableSheet: View {
                         : title
                     let appId = Int(steamAppIdText.trimmingCharacters(in: .whitespacesAndNewlines))
                     let eng = selectedEngineId.isEmpty ? nil : selectedEngineId
+                    let effectiveRecipe = applySidecar ? detectedSidecar : nil
+                    let siblingIconURL = URL(fileURLWithPath: executablePath)
+                        .deletingLastPathComponent()
+                        .appendingPathComponent("icon.png", isDirectory: false)
+                    let sidecarIconData = (effectiveRecipe != nil) ? (try? Data(contentsOf: siblingIconURL)) : nil
                     Task {
                         await store.addGame(
                             title: resolvedTitle,
                             executableURL: url,
                             engineId: eng,
                             steamAppId: appId,
-                            ladderRung: ladderRung
+                            ladderRung: ladderRung,
+                            recipe: effectiveRecipe,
+                            iconData: sidecarIconData
                         )
                         dismiss()
                     }
@@ -157,6 +186,7 @@ struct AddLocalExecutableSheet: View {
         guard !trimmed.isEmpty else {
             previewMeta = nil
             previewRoute = nil
+            detectedSidecar = nil
             inspectError = nil
             return
         }
@@ -164,10 +194,25 @@ struct AddLocalExecutableSheet: View {
             let res = try store.inspectPreview(executableURL: URL(fileURLWithPath: trimmed))
             previewMeta = res.metadata
             previewRoute = res.suggestedRoute
+            detectedSidecar = res.sidecarRecipe
+            if let sidecar = res.sidecarRecipe {
+                if title.isEmpty || title == URL(fileURLWithPath: trimmed).deletingPathExtension().lastPathComponent {
+                    title = sidecar.title
+                }
+                if let appId = sidecar.acquisition.steamAppId, steamAppIdText.isEmpty {
+                    steamAppIdText = String(appId)
+                }
+                ladderRung = sidecar.ladderRung
+                if let prefEngine = sidecar.bottleTemplate.preferredEngineId,
+                   store.engines.contains(where: { $0.id == prefEngine }) {
+                    selectedEngineId = prefEngine
+                }
+            }
             inspectError = nil
         } catch {
             previewMeta = nil
             previewRoute = nil
+            detectedSidecar = nil
             inspectError = error.localizedDescription
         }
     }

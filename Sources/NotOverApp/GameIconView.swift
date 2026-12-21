@@ -9,7 +9,7 @@ final class GameIconCache {
     private var misses: Set<String> = []
 
     func icon(for game: GameProfile) -> NSImage? {
-        let key = "\(game.gameId.uuidString)-\(game.steamIntegration.steamAppId ?? 0)-\(game.executablePath)"
+        let key = "\(game.gameId.uuidString)-\(game.customIconPath ?? "")-\(game.steamIntegration.steamAppId ?? 0)-\(game.executablePath)"
         if let cached = cache[key] {
             return cached
         }
@@ -25,7 +25,29 @@ final class GameIconCache {
         return nil
     }
 
+    func invalidate(gameId: UUID) {
+        let prefix = "\(gameId.uuidString)-"
+        cache.keys.filter { $0.hasPrefix(prefix) }.forEach { cache.removeValue(forKey: $0) }
+        misses = misses.filter { !$0.hasPrefix(prefix) }
+    }
+
+    func pngData(for game: GameProfile) -> Data? {
+        guard let image = icon(for: game),
+              let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff) else {
+            return nil
+        }
+        return rep.representation(using: .png, properties: [:])
+    }
+
     private func resolveIcon(for game: GameProfile) -> NSImage? {
+        if let customPath = game.customIconPath,
+           !customPath.isEmpty,
+           FileManager.default.fileExists(atPath: customPath),
+           let customImage = NSImage(contentsOfFile: customPath) {
+            return customImage
+        }
+
         if let appId = game.steamIntegration.steamAppId,
            let steamImage = loadSteamLibraryCacheIcon(appId: appId) {
             return steamImage

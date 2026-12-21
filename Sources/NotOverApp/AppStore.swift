@@ -44,6 +44,7 @@ public final class AppStore {
     private let peInspector = PEBinaryInspector()
     private let graphicsRouter = GraphicsRouter()
     private let steamService = SteamIntegrationService()
+    private let recipeService = NotOverRecipeService()
 
     public var games: [GameProfile] = []
     public var bottles: [BottleConfig] = []
@@ -54,6 +55,7 @@ public final class AppStore {
     public var selectedGameId: UUID?
     public var runningGameIds: Set<UUID> = []
     public var activeInstallerSessionId: UUID?
+    public var pendingImportURL: URL?
     public var liveTelemetry: [UUID: ProcessTelemetrySnapshot] = [:]
     public var consoleEntries: [LogEntry] = []
     public var isConsoleExpanded: Bool = true
@@ -94,11 +96,12 @@ public final class AppStore {
     public func inspectPreview(
         executableURL: URL,
         engineId: String? = nil
-    ) throws -> (metadata: PEMetadata, suggestedRoute: GraphicsRoute?) {
+    ) throws -> (metadata: PEMetadata, suggestedRoute: GraphicsRoute?, sidecarRecipe: NotOverRecipe?) {
         let meta = try peInspector.inspect(executableURL: executableURL, scanCompanionDirectory: true)
         let selectedEngine = engineId.flatMap { id in engines.first(where: { $0.id == id }) } ?? engines.first
         let route = selectedEngine.map { graphicsRouter.resolveRoute(for: meta, engine: $0.manifest) }
-        return (meta, route)
+        let sidecar = recipeService.detectSidecarRecipe(near: executableURL)
+        return (meta, route, sidecar)
     }
 
     public func addGame(
@@ -107,7 +110,10 @@ public final class AppStore {
         engineId: String? = nil,
         existingBottleId: UUID? = nil,
         steamAppId: Int? = nil,
-        ladderRung: Int = 1
+        ladderRung: Int = 1,
+        recipe: NotOverRecipe? = nil,
+        iconData: Data? = nil,
+        launchAfterAdd: Bool = false
     ) async {
         isBusy = true
         defer { isBusy = false }
@@ -135,12 +141,22 @@ public final class AppStore {
                     loadedBottle.driveMappings = mappings
                     try bottleService.saveBottle(loadedBottle)
                 }
-                let (bottleEngine, _) = try await engineRegistry.engine(id: loadedBottle.engineId)
+                let (bottleEngine, bottleEngineRoot) = try await engineRegistry.engine(id: loadedBottle.engineId)
+                if let template = recipe?.bottleTemplate {
+                    loadedBottle = try await applyBottleTemplate(
+                        template,
+                        to: loadedBottle,
+                        prefixURL: stdPrefix,
+                        engine: bottleEngine,
+                        engineRoot: bottleEngineRoot
+                    )
+                }
                 resolvedBottleId = loadedBottle.bottleId
                 resolvedEngineManifest = bottleEngine
             } else {
+                let preferredEngineId = engineId ?? recipe?.bottleTemplate.preferredEngineId
                 let enginePair: (manifest: EngineManifest, rootURL: URL)
-                if let engineId, let matched = engines.first(where: { $0.id == engineId }) {
+                if let preferredEngineId, let matched = engines.first(where: { $0.id == preferredEngineId }) {
                     enginePair = (matched.manifest, matched.rootURL)
                 } else {
                     enginePair = try await engineRegistry.defaultEngine()
@@ -150,32 +166,65 @@ public final class AppStore {
                     displayName: "\(title) Bottle",
                     engine: enginePair.manifest,
                     engineRootURL: enginePair.rootURL,
+                    windowsVersion: recipe?.bottleTemplate.windowsVersion ?? .win10,
                     gameDirectoryToMap: cleanURL.deletingLastPathComponent()
                 )
+                if let template = recipe?.bottleTemplate {
+                    _ = try await applyBottleTemplate(
+                        template,
+                        to: createdBottle.config,
+                        prefixURL: createdBottle.prefixURL,
+                        engine: enginePair.manifest,
+                        engineRoot: enginePair.rootURL
+                    )
+                }
                 resolvedBottleId = createdBottle.config.bottleId
                 resolvedEngineManifest = enginePair.manifest
             }
 
-            let route = graphicsRouter.resolveRoute(for: metadata, engine: resolvedEngineManifest)
-            let steamIntegration = (steamAppId != nil)
-                ? SteamIntegration(mode: .appidFileOnly, steamAppId: steamAppId)
+            let resolvedAppId = steamAppId ?? recipe?.acquisition.steamAppId
+            let steamIntegration = (resolvedAppId != nil)
+                ? SteamIntegration(mode: .appidFileOnly, steamAppId: resolvedAppId)
                 : SteamIntegration(mode: .none)
 
+            let resolvedRoute: GraphicsRoute
+            if let recipeRoute = recipe?.launchConfig.graphicsRoute {
+                resolvedRoute = recipeRoute
+            } else {
+                resolvedRoute = graphicsRouter.resolveRoute(for: metadata, engine: resolvedEngineManifest)
+            }
+
+            let gameId = UUID()
+            var customIconPath: String?
+            if let iconData, !iconData.isEmpty {
+                let iconURL = try recipeService.persistCustomIcon(iconData, for: gameId)
+                customIconPath = iconURL.path
+            }
+
             let profile = GameProfile(
+                gameId: gameId,
                 title: title,
                 bottleId: resolvedBottleId,
                 executablePath: cleanURL.path,
                 workingDirectory: cleanURL.deletingLastPathComponent().path,
-                ladderRung: ladderRung,
+                customIconPath: customIconPath,
+                launchArguments: recipe?.launchConfig.launchArguments ?? [],
+                ladderRung: recipe?.ladderRung ?? ladderRung,
                 peMetadata: metadata,
-                graphicsRoute: route,
-                steamIntegration: steamIntegration
+                graphicsRoute: resolvedRoute,
+                steamIntegration: steamIntegration,
+                environmentOverrides: recipe?.launchConfig.environmentOverrides
             )
 
             try await gameStore.saveGame(profile)
+            GameIconCache.shared.invalidate(gameId: gameId)
             await reloadAll()
             selectedGameId = profile.gameId
-            statusMessage = "[ADDED] '\(title)' provisioned via APFS CoW (\(route.backend.rawValue))."
+            statusMessage = "[ADDED] '\(title)' provisioned via APFS CoW (\(resolvedRoute.backend.rawValue))."
+
+            if launchAfterAdd {
+                launchGame(profile)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -555,7 +604,14 @@ public final class AppStore {
         }
     }
 
-    public func installSteamWindowsDepot(appId: Int, title: String, ladderRung: Int) {
+    public func installSteamWindowsDepot(
+        appId: Int,
+        title: String,
+        ladderRung: Int,
+        recipe: NotOverRecipe? = nil,
+        iconData: Data? = nil,
+        launchAfterInstall: Bool = false
+    ) {
         isBusy = true
         isConsoleExpanded = true
         consoleEntries.removeAll()
@@ -589,7 +645,11 @@ public final class AppStore {
                     let n = $0.lastPathComponent.lowercased()
                     return !n.contains("unins") && !n.contains("crash") && !n.contains("vc_redist")
                 }
-                guard let chosenExe = filtered.first ?? exes.first else {
+                let preferredRel = recipe?.acquisition.relativeExecutablePath?.lowercased()
+                let matchedByRecipe = preferredRel.flatMap { rel in
+                    filtered.first { $0.path.lowercased().hasSuffix("/\(rel)") || $0.lastPathComponent.lowercased() == rel }
+                }
+                guard let chosenExe = matchedByRecipe ?? filtered.first ?? exes.first else {
                     self.errorMessage = "Depot downloaded to \(destDir.path), but no .exe binary was found."
                     return
                 }
@@ -599,7 +659,10 @@ public final class AppStore {
                     executableURL: chosenExe,
                     engineId: nil,
                     steamAppId: appId,
-                    ladderRung: ladderRung
+                    ladderRung: ladderRung,
+                    recipe: recipe,
+                    iconData: iconData,
+                    launchAfterAdd: launchAfterInstall
                 )
             } catch {
                 await logBuffer.finishAllStreams()
@@ -705,6 +768,339 @@ public final class AppStore {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    public func updateGameDetails(
+        game: GameProfile,
+        title: String,
+        executableURL: URL,
+        launchArguments: [String],
+        environmentOverrides: [String: String],
+        newIconURL: URL?,
+        resetCustomIcon: Bool
+    ) async {
+        do {
+            var updated = game
+            let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedTitle.isEmpty {
+                updated.title = trimmedTitle
+            }
+
+            let cleanExeURL = executableURL.standardizedFileURL
+            if cleanExeURL.path != game.executablePath {
+                updated.executablePath = cleanExeURL.path
+                updated.workingDirectory = cleanExeURL.deletingLastPathComponent().path
+                updated.peMetadata = try peInspector.inspect(executableURL: cleanExeURL, scanCompanionDirectory: true)
+            }
+
+            updated.launchArguments = launchArguments
+            updated.environmentOverrides = environmentOverrides.isEmpty ? nil : environmentOverrides
+
+            if resetCustomIcon {
+                updated.customIconPath = nil
+            } else if let newIconURL {
+                let data = try Data(contentsOf: newIconURL)
+                let savedIconURL = try recipeService.persistCustomIcon(
+                    data,
+                    for: game.gameId,
+                    fileExtension: newIconURL.pathExtension
+                )
+                updated.customIconPath = savedIconURL.path
+            }
+
+            try await gameStore.saveGame(updated)
+            GameIconCache.shared.invalidate(gameId: game.gameId)
+            await reloadAll()
+            statusMessage = "[UPDATED] Saved details for '\(updated.title)'."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func synthesizeExportRecipe(
+        for game: GameProfile,
+        acquisitionKind: RecipeAcquisitionKind,
+        downloadHintUrl: String?,
+        installerFileName: String?,
+        installerArguments: [String]?,
+        preferInnoextract: Bool?,
+        childHints: [String]?,
+        notes: String?
+    ) -> NotOverRecipe {
+        let bottle = bottles.first(where: { $0.bottleId == game.bottleId })
+            ?? BottleConfig(displayName: "\(game.title) Bottle", engineId: engines.first?.id ?? "wine-11.21-osx64-r1")
+        return recipeService.synthesizeRecipe(
+            from: game,
+            bottle: bottle,
+            acquisitionKind: acquisitionKind,
+            downloadHintUrl: downloadHintUrl,
+            installerFileName: installerFileName,
+            installerArguments: installerArguments,
+            preferInnoextract: preferInnoextract,
+            supervisedChildProcessHints: childHints,
+            notes: notes,
+            includeIcon: GameIconCache.shared.icon(for: game) != nil
+        )
+    }
+
+    public func exportNotOverArchive(
+        for game: GameProfile,
+        recipe: NotOverRecipe,
+        payloadSourceURL: URL?,
+        destinationURL: URL
+    ) {
+        isBusy = true
+        let iconData = GameIconCache.shared.pngData(for: game)
+        let currentRecipeService = self.recipeService
+        Task {
+            defer { self.isBusy = false }
+            do {
+                try currentRecipeService.exportNotOverArchive(
+                    recipe: recipe,
+                    iconPNGData: iconData,
+                    payloadSourceURL: payloadSourceURL,
+                    to: destinationURL
+                )
+                self.statusMessage = "[EXPORTED] \(destinationURL.lastPathComponent)"
+            } catch {
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func saveSidecarRecipeNextToExe(for game: GameProfile, recipe: NotOverRecipe) {
+        do {
+            let exeURL = URL(fileURLWithPath: game.executablePath)
+            let destURL = recipeService.sidecarURL(nextTo: exeURL)
+            var finalized = recipe
+            if let iconData = GameIconCache.shared.pngData(for: game) {
+                let sidecarIconURL = exeURL.deletingLastPathComponent()
+                    .appendingPathComponent(NotOverRecipeService.iconFileName, isDirectory: false)
+                try iconData.write(to: sidecarIconURL, options: .atomic)
+                finalized.iconFileName = NotOverRecipeService.iconFileName
+            } else {
+                finalized.iconFileName = nil
+            }
+            try recipeService.exportRecipeJSON(finalized, to: destURL)
+            statusMessage = "[SIDECAR] Saved \(destURL.lastPathComponent) next to \(exeURL.lastPathComponent)"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func inspectRecipeFile(at url: URL) throws -> InspectedRecipePackage {
+        try recipeService.inspectImportedFile(at: url)
+    }
+
+    public func importBundledRecipePackage(
+        _ inspected: InspectedRecipePackage,
+        launchAfterImport: Bool
+    ) async {
+        isBusy = true
+        defer { isBusy = false }
+
+        do {
+            let recipe = inspected.recipe
+            let preferredId = recipe.bottleTemplate.preferredEngineId
+            let enginePair: (manifest: EngineManifest, rootURL: URL)
+            if let preferredId, let matched = engines.first(where: { $0.id == preferredId }) {
+                enginePair = (matched.manifest, matched.rootURL)
+            } else {
+                enginePair = try await engineRegistry.defaultEngine()
+            }
+
+            let created = try bottleService.createBottle(
+                displayName: "\(recipe.title) Bottle",
+                engine: enginePair.manifest,
+                engineRootURL: enginePair.rootURL,
+                windowsVersion: recipe.bottleTemplate.windowsVersion
+            )
+
+            _ = try await applyBottleTemplate(
+                recipe.bottleTemplate,
+                to: created.config,
+                prefixURL: created.prefixURL,
+                engine: enginePair.manifest,
+                engineRoot: enginePair.rootURL
+            )
+
+            let folderName = NotOverRecipeService.sanitizedFolderName(from: recipe.title)
+            let gameDestDir = created.prefixURL
+                .appendingPathComponent("drive_c/Games", isDirectory: true)
+                .appendingPathComponent(folderName, isDirectory: true)
+            try recipeService.extractPayload(from: inspected.sourceURL, into: gameDestDir)
+
+            let exeURL: URL
+            if let rel = recipe.acquisition.relativeExecutablePath {
+                let candidate = gameDestDir.appendingPathComponent(rel, isDirectory: false)
+                if FileManager.default.fileExists(atPath: candidate.path) {
+                    exeURL = candidate
+                } else {
+                    exeURL = try findFallbackExecutable(in: gameDestDir, preferredName: rel)
+                }
+            } else {
+                exeURL = try findFallbackExecutable(in: gameDestDir, preferredName: nil)
+            }
+
+            await addGame(
+                title: recipe.title,
+                executableURL: exeURL,
+                existingBottleId: created.config.bottleId,
+                steamAppId: recipe.acquisition.steamAppId,
+                ladderRung: recipe.ladderRung,
+                recipe: recipe,
+                iconData: inspected.extractedIconData,
+                launchAfterAdd: launchAfterImport
+            )
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func provisionBottleAndPrepareInstaller(
+        for inspected: InspectedRecipePackage,
+        externalInstallerURL: URL?
+    ) async throws -> (bottle: BottleConfig, installerURL: URL, prefixURL: URL) {
+        let recipe = inspected.recipe
+        let preferredId = recipe.bottleTemplate.preferredEngineId
+        let enginePair: (manifest: EngineManifest, rootURL: URL)
+        if let preferredId, let matched = engines.first(where: { $0.id == preferredId }) {
+            enginePair = (matched.manifest, matched.rootURL)
+        } else {
+            enginePair = try await engineRegistry.defaultEngine()
+        }
+
+        let created = try bottleService.createBottle(
+            displayName: "\(recipe.title) Bottle",
+            engine: enginePair.manifest,
+            engineRootURL: enginePair.rootURL,
+            windowsVersion: recipe.bottleTemplate.windowsVersion
+        )
+
+        let updatedBottle = try await applyBottleTemplate(
+            recipe.bottleTemplate,
+            to: created.config,
+            prefixURL: created.prefixURL,
+            engine: enginePair.manifest,
+            engineRoot: enginePair.rootURL
+        )
+
+        let resolvedInstallerURL: URL
+        if let externalInstallerURL {
+            resolvedInstallerURL = externalInstallerURL
+        } else if inspected.isArchive && inspected.hasBundledPayload {
+            let installerStaging = created.prefixURL
+                .appendingPathComponent("drive_c/windows/temp/notover-recipe-installer", isDirectory: true)
+            try recipeService.extractPayload(from: inspected.sourceURL, into: installerStaging)
+            resolvedInstallerURL = try findFallbackExecutable(
+                in: installerStaging,
+                preferredName: recipe.acquisition.installerFileName
+            )
+        } else {
+            throw NotOverError.configurationInvalid(
+                reason: "Please pick the installer .exe or .msi file for '\(recipe.title)'."
+            )
+        }
+
+        return (updatedBottle, resolvedInstallerURL, created.prefixURL)
+    }
+
+    private func applyBottleTemplate(
+        _ template: RecipeBottleTemplate,
+        to bottle: BottleConfig,
+        prefixURL: URL,
+        engine: EngineManifest,
+        engineRoot: URL
+    ) async throws -> BottleConfig {
+        var updated = bottle
+        updated.windowsVersion = template.windowsVersion
+        updated.syncPrimitive = template.syncPrimitive
+        updated.shaderVaultEnabled = template.shaderVaultEnabled
+        updated.displayConfig = template.displayConfig
+        if let envOverrides = template.environmentOverrides {
+            updated.environmentOverrides = envOverrides
+        }
+        try bottleService.saveBottle(updated)
+
+        _ = try RegistrySynthesizer().writeRegistryPatchFile(for: updated, inside: prefixURL)
+        let resolved = engine.resolvedPaths(rootDirectory: engineRoot)
+        let wineLibURL = resolved.rootURL.appendingPathComponent("wine/lib").standardizedFileURL
+        let regPlan = LaunchPlan(
+            gameId: UUID(),
+            title: "Regedit Recipe Apply",
+            bottleId: updated.bottleId,
+            engineId: engine.engineId,
+            translationProfile: engine.translationProfile,
+            prefixURL: prefixURL,
+            wineExecutableURL: resolved.wineBinaryURL,
+            wineserverExecutableURL: resolved.wineserverBinaryURL,
+            targetExecutableURL: resolved.wineBinaryURL,
+            windowsExecutablePath: nil,
+            workingDirectoryURL: prefixURL,
+            arguments: ["regedit", "/S", "C:\\windows\\temp\\notover-display.reg"],
+            environment: [
+                "WINEPREFIX": prefixURL.path,
+                "WINELOADER": resolved.wineBinaryURL.path,
+                "WINESERVER": resolved.wineserverBinaryURL.path,
+                "WINEDEBUG": "-all",
+                "DYLD_FALLBACK_LIBRARY_PATH": [resolved.unixLibDirURL.path, wineLibURL.path, "/usr/lib"].joined(separator: ":")
+            ],
+            graphicsRoute: GraphicsRoute(backend: .gdiSoftware, vulkanIcd: .none)
+        )
+        _ = try await supervisor.execute(plan: regPlan)
+
+        let verbInstaller = DependencyVerbInstaller()
+        for verbId in template.requiredVerbs where !updated.installedVerbs.contains(verbId) {
+            if let spec = try? verbInstaller.verb(id: verbId) {
+                let artifactURL = try await verbInstaller.ensureCachedArtifact(for: spec)
+                let verbPlan = verbInstaller.synthesizeVerbLaunchPlan(
+                    spec: spec,
+                    artifactURL: artifactURL,
+                    bottle: updated,
+                    prefixURL: prefixURL,
+                    engine: engine,
+                    engineRootURL: engineRoot
+                )
+                let verbSummary = try await supervisor.execute(plan: verbPlan)
+                if verbSummary.exitCode == 0 {
+                    updated.installedVerbs.append(verbId)
+                    try bottleService.saveBottle(updated)
+                }
+            }
+        }
+        return updated
+    }
+
+    private func findFallbackExecutable(in directoryURL: URL, preferredName: String?) throws -> URL {
+        let fm = FileManager.default
+        let enumerator = fm.enumerator(
+            at: directoryURL,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        )
+        var candidates: [URL] = []
+        while let item = enumerator?.nextObject() as? URL {
+            let ext = item.pathExtension.lowercased()
+            if ext == "exe" || ext == "msi" {
+                candidates.append(item)
+            }
+        }
+        if let preferredName {
+            let target = URL(fileURLWithPath: preferredName).lastPathComponent.lowercased()
+            if let matched = candidates.first(where: { $0.lastPathComponent.lowercased() == target }) {
+                return matched
+            }
+        }
+        let nonUtility = candidates.first {
+            let n = $0.lastPathComponent.lowercased()
+            return !n.contains("unins") && !n.contains("crash")
+        }
+        guard let picked = nonUtility ?? candidates.first else {
+            throw NotOverError.configurationInvalid(
+                reason: "No Windows executable found inside extracted .notover payload."
+            )
+        }
+        return picked
     }
 
     public func fetchEngineCatalog(from urlString: String) {
