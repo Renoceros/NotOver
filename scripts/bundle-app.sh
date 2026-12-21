@@ -12,11 +12,19 @@ if [[ -z "${DEVELOPER_DIR:-}" && -d "/Applications/Xcode.app/Contents/Developer"
 fi
 
 APP_VERSION="${1:-0.1.0}"
+SIGN_IDENTITY="${NOTOVER_SIGN_IDENTITY:--}"
 APP_NAME="NotOver"
 APP_BUNDLE="$REPO_ROOT/build/${APP_NAME}.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
+
+if [[ "$SIGN_IDENTITY" == "auto" ]]; then
+  SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -n 1 || true)"
+  if [[ -z "$SIGN_IDENTITY" ]]; then
+    SIGN_IDENTITY="-"
+  fi
+fi
 
 echo "[BUNDLE] Building optimized Swift 6 release products..."
 swift build --configuration release
@@ -116,9 +124,20 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
 </plist>
 EOF
 
-echo "[BUNDLE] Applying Hardened Runtime ad-hoc code signatures..."
-codesign --force --sign - --options runtime --timestamp=none "$MACOS_DIR/notover"
-codesign --force --sign - --options runtime --timestamp=none "$APP_BUNDLE"
+if [[ "$SIGN_IDENTITY" == "-" ]]; then
+  echo "[BUNDLE] Applying Hardened Runtime ad-hoc code signatures..."
+  codesign --force --sign - --options runtime --timestamp=none "$MACOS_DIR/notover"
+  codesign --force --sign - --options runtime --timestamp=none "$APP_BUNDLE"
+else
+  echo "[BUNDLE] Signing with '${SIGN_IDENTITY}'..."
+  codesign --force --sign "$SIGN_IDENTITY" --options runtime --timestamp \
+    --entitlements "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist" \
+    "$MACOS_DIR/notover"
+  codesign --force --sign "$SIGN_IDENTITY" --options runtime --timestamp \
+    --entitlements "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist" \
+    "$APP_BUNDLE"
+  codesign --verify --deep --strict "$APP_BUNDLE"
+fi
 
 APP_SIZE_KB="$(du -sk "$APP_BUNDLE" | awk '{print $1}')"
-echo "[PASS] Packaged $APP_BUNDLE (${APP_SIZE_KB} KB — well within <15,360 KB budget)."
+echo "[PASS] Packaged $APP_BUNDLE (${APP_SIZE_KB} KB)."
