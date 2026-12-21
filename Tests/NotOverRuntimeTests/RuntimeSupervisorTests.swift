@@ -184,4 +184,90 @@ struct RuntimeSupervisorTests {
         #expect(summary.reaperCleanShutdown == true)
         #expect(summary.wallClockDurationMs < 5000)
     }
+
+    @Test("WineProcessSupervisor waits for chained child applications after clean bootstrapper exit")
+    func supervisorWaitsForChainedPrefixApplications() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("notover-handoff-\(UUID().uuidString)")
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let prefixURL = tempRoot.appendingPathComponent("prefix")
+        let workDirURL = tempRoot.appendingPathComponent("game")
+        try fm.createDirectory(at: prefixURL, withIntermediateDirectories: true)
+        try fm.createDirectory(at: workDirURL, withIntermediateDirectories: true)
+
+        let mockWineserverURL = tempRoot.appendingPathComponent("wineserver")
+        try "#!/bin/sh\nexit 0\n".write(to: mockWineserverURL, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockWineserverURL.path)
+
+        // Compile a tiny non-platform Mach-O binary so XNU preserves WINEPREFIX in KERN_PROCARGS2 (matching real Wine).
+        let childSourceURL = tempRoot.appendingPathComponent("hyp.c")
+        let childBinaryURL = tempRoot.appendingPathComponent("HYP.exe")
+        let childSource = """
+        #include <stdio.h>
+        #include <unistd.h>
+        int main(void) {
+            puts("CHAINED_CHILD_STARTED");
+            fflush(stdout);
+            usleep(600000);
+            puts("CHAINED_CHILD_DONE");
+            fflush(stdout);
+            return 0;
+        }
+        """
+        try childSource.write(to: childSourceURL, atomically: true, encoding: .utf8)
+        let compileProc = Process()
+        compileProc.executableURL = URL(fileURLWithPath: "/usr/bin/clang")
+        compileProc.arguments = [childSourceURL.path, "-o", childBinaryURL.path]
+        try compileProc.run()
+        compileProc.waitUntilExit()
+        #expect(compileProc.terminationStatus == 0)
+
+        let bootstrapperURL = tempRoot.appendingPathComponent("launcher.exe")
+        // Spawn child in a brand-new session/PGID to match real Wine CreateProcess semantics.
+        let bootstrapperScript = """
+        #!/bin/sh
+        /usr/bin/python3 -c 'import subprocess; subprocess.Popen(["\(childBinaryURL.path)"], start_new_session=True)'
+        sleep 0.1
+        exit 0
+        """
+        try bootstrapperScript.write(to: bootstrapperURL, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bootstrapperURL.path)
+
+        let plan = LaunchPlan(
+            gameId: UUID(),
+            title: "Mock Chained Launcher",
+            bottleId: UUID(),
+            engineId: "mock-engine",
+            translationProfile: .arm64ecFex,
+            prefixURL: prefixURL,
+            wineExecutableURL: bootstrapperURL,
+            wineserverExecutableURL: mockWineserverURL,
+            targetExecutableURL: bootstrapperURL,
+            workingDirectoryURL: workDirURL,
+            arguments: [],
+            environment: [
+                "PATH": "/bin:/usr/bin",
+                "WINEPREFIX": prefixURL.path
+            ],
+            graphicsRoute: GraphicsRoute(backend: .gdiSoftware, vulkanIcd: .none)
+        )
+
+        let logBuffer = LogRingBuffer(capacity: 256)
+        let supervisor = WineProcessSupervisor()
+        let summary = try await supervisor.execute(
+            plan: plan,
+            logBuffer: logBuffer,
+            reaperGraceSeconds: 0.3
+        )
+
+        #expect(summary.exitCode == 0)
+        #expect(summary.reaperCleanShutdown == true)
+        #expect(summary.wallClockDurationMs >= 500)
+
+        let logs = await logBuffer.snapshot().map(\.line)
+        #expect(logs.contains(where: { $0.contains("[HANDOFF]") && $0.contains("HYP.exe") }))
+        #expect(logs.contains(where: { $0.contains("CHAINED_CHILD_DONE") }))
+    }
 }
