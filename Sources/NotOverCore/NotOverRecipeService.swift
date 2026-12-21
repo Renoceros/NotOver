@@ -139,6 +139,20 @@ public struct NotOverRecipeService: Sendable {
         payloadSourceURL: URL?,
         to archiveURL: URL
     ) throws {
+        try exportNotOverArchive(
+            recipe: recipe,
+            iconPNGData: iconPNGData,
+            payloadSourceURLs: payloadSourceURL.map { [$0] } ?? [],
+            to: archiveURL
+        )
+    }
+
+    public func exportNotOverArchive(
+        recipe: NotOverRecipe,
+        iconPNGData: Data?,
+        payloadSourceURLs: [URL],
+        to archiveURL: URL
+    ) throws {
         let fm = FileManager.default
         let stagingDir = fm.temporaryDirectory
             .appendingPathComponent("notover-export-\(UUID().uuidString)", isDirectory: true)
@@ -161,36 +175,40 @@ public struct NotOverRecipeService: Sendable {
             to: stagingDir.appendingPathComponent(Self.recipeFileName, isDirectory: false)
         )
 
-        if let payloadSourceURL {
-            let cleanSource = payloadSourceURL.standardizedFileURL
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: cleanSource.path, isDirectory: &isDir) else {
-                throw NotOverError.fileNotFound(path: cleanSource.path)
-            }
-
+        if !payloadSourceURLs.isEmpty {
             let payloadDir = stagingDir.appendingPathComponent("payload", isDirectory: true)
             try fm.createDirectory(at: payloadDir, withIntermediateDirectories: true)
 
-            if isDir.boolValue {
-                let contents = try fm.contentsOfDirectory(
-                    at: cleanSource,
-                    includingPropertiesForKeys: [.isSymbolicLinkKey],
-                    options: []
-                )
-                for item in contents {
-                    if Self.isUnsafeSymlink(at: item, allowedRoot: cleanSource) {
-                        continue
-                    }
-                    try fm.copyItem(
-                        at: item,
-                        to: payloadDir.appendingPathComponent(item.lastPathComponent, isDirectory: false)
-                    )
+            for rawSource in payloadSourceURLs {
+                let cleanSource = rawSource.standardizedFileURL
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: cleanSource.path, isDirectory: &isDir) else {
+                    throw NotOverError.fileNotFound(path: cleanSource.path)
                 }
-            } else {
-                try fm.copyItem(
-                    at: cleanSource,
-                    to: payloadDir.appendingPathComponent(cleanSource.lastPathComponent, isDirectory: false)
-                )
+
+                if isDir.boolValue {
+                    let contents = try fm.contentsOfDirectory(
+                        at: cleanSource,
+                        includingPropertiesForKeys: [.isSymbolicLinkKey],
+                        options: []
+                    )
+                    for item in contents {
+                        if Self.isUnsafeSymlink(at: item, allowedRoot: cleanSource) {
+                            continue
+                        }
+                        let dest = payloadDir.appendingPathComponent(item.lastPathComponent, isDirectory: false)
+                        if fm.fileExists(atPath: dest.path) {
+                            try fm.removeItem(at: dest)
+                        }
+                        try fm.copyItem(at: item, to: dest)
+                    }
+                } else {
+                    let dest = payloadDir.appendingPathComponent(cleanSource.lastPathComponent, isDirectory: false)
+                    if fm.fileExists(atPath: dest.path) {
+                        try fm.removeItem(at: dest)
+                    }
+                    try fm.copyItem(at: cleanSource, to: dest)
+                }
             }
         }
 
@@ -399,6 +417,195 @@ public struct NotOverRecipeService: Sendable {
             String(data: outData, encoding: .utf8) ?? "",
             String(data: errData, encoding: .utf8) ?? ""
         )
+    }
+
+    public static func installerCompanionFiles(for installerURL: URL) -> [URL] {
+        let cleanURL = installerURL.standardizedFileURL
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: cleanURL.path) else {
+            return []
+        }
+
+        var result: [URL] = [cleanURL]
+        let stem = cleanURL.deletingPathExtension().lastPathComponent.lowercased()
+        let parentDir = cleanURL.deletingLastPathComponent()
+
+        guard let siblings = try? fm.contentsOfDirectory(
+            at: parentDir,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return result
+        }
+
+        let companionExts: Set<String> = ["bin", "pak", "cab", "part"]
+        let sorted = siblings.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        for item in sorted {
+            if item.standardizedFileURL == cleanURL { continue }
+            let isReg = (try? item.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) ?? false
+            guard isReg else { continue }
+
+            let nameLower = item.lastPathComponent.lowercased()
+            let extLower = item.pathExtension.lowercased()
+            guard companionExts.contains(extLower) else { continue }
+            if nameLower.hasPrefix("\(stem)-") || nameLower.hasPrefix("\(stem).") {
+                result.append(item)
+            }
+        }
+        return result
+    }
+
+    public static func totalBytes(for urls: [URL]) -> Int64 {
+        let fm = FileManager.default
+        var total: Int64 = 0
+        for url in urls {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
+            if isDir.boolValue {
+                if let enumerator = fm.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey]) {
+                    while let item = enumerator.nextObject() as? URL {
+                        if let size = (try? item.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+                            total += Int64(size)
+                        }
+                    }
+                }
+            } else if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+                total += Int64(size)
+            }
+        }
+        return total
+    }
+
+    public func discoverInstallerSource(
+        for bottle: BottleConfig,
+        gameTitle: String,
+        downloadsDirURL: URL? = nil
+    ) -> BottleInstallerRecord? {
+        let fm = FileManager.default
+        if let recorded = bottle.installerRecord,
+           fm.fileExists(atPath: recorded.installerPath) {
+            return recorded
+        }
+
+        // Check NotOver installer/innoextract logs for this bottle ID first (accurate for older bottles).
+        var loggedFileName: String?
+        if let logFiles = try? fm.contentsOfDirectory(
+            at: paths.logsDirURL,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            let idToken = bottle.bottleId.uuidString
+            let matchingLogs = logFiles
+                .filter { $0.lastPathComponent.contains(idToken) }
+                .sorted { $0.lastPathComponent > $1.lastPathComponent }
+
+            for logURL in matchingLogs {
+                guard let content = try? String(contentsOf: logURL, encoding: .utf8) else { continue }
+                if let innoLine = content.split(whereSeparator: \.isNewline).first(where: { $0.contains("[INNOEXTRACT]") }) {
+                    // Quoted installer path is the final quoted argument in `[INNOEXTRACT] ... "<dest>" "<installer>"`.
+                    let parts = String(innoLine).split(separator: "\"")
+                    if parts.count >= 4 {
+                        let candidatePath = String(parts[parts.count - 1])
+                        if fm.fileExists(atPath: candidatePath) {
+                            let url = URL(fileURLWithPath: candidatePath)
+                            return BottleInstallerRecord(
+                                installerPath: url.path,
+                                installerFileName: url.lastPathComponent,
+                                usedInnoextract: true
+                            )
+                        }
+                        loggedFileName = URL(fileURLWithPath: candidatePath).lastPathComponent
+                    }
+                }
+                if let spawnRange = content.range(of: "I:\\") {
+                    let tail = content[spawnRange.upperBound...]
+                    let endIdx = tail.firstIndex(where: { $0 == " " || $0 == "\n" || $0 == "\r" || $0 == "\"" }) ?? tail.endIndex
+                    let name = String(tail[..<endIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !name.isEmpty {
+                        loggedFileName = name
+                        break
+                    }
+                }
+            }
+        }
+
+        let searchRoot = (downloadsDirURL ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true))
+            .standardizedFileURL
+        guard let shallowCandidates = Self.shallowExecutables(in: searchRoot, maxDepth: 2) else {
+            return nil
+        }
+
+        if let loggedFileName {
+            let targetLower = loggedFileName.lowercased()
+            if let exact = shallowCandidates.first(where: { $0.lastPathComponent.lowercased() == targetLower }) {
+                return BottleInstallerRecord(
+                    installerPath: exact.path,
+                    installerFileName: exact.lastPathComponent,
+                    usedInnoextract: false
+                )
+            }
+        }
+
+        let tokens = Self.matchTokens(from: "\(gameTitle) \(bottle.displayName)")
+        guard !tokens.isEmpty else { return nil }
+        let scored: [(url: URL, score: Int)] = shallowCandidates.compactMap { url in
+            let nameLower = url.lastPathComponent.lowercased()
+            let hits = tokens.filter { nameLower.contains($0) }.count
+            guard hits > 0 else { return nil }
+            let setupBonus = (nameLower.contains("setup") || nameLower.contains("install")) ? 2 : 0
+            return (url, hits * 10 + setupBonus)
+        }.sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.url.lastPathComponent < rhs.url.lastPathComponent
+        }
+
+        guard let best = scored.first else { return nil }
+        return BottleInstallerRecord(
+            installerPath: best.url.path,
+            installerFileName: best.url.lastPathComponent,
+            usedInnoextract: false
+        )
+    }
+
+    private static func shallowExecutables(in rootURL: URL, maxDepth: Int) -> [URL]? {
+        let fm = FileManager.default
+        guard let level1 = try? fm.contentsOfDirectory(
+            at: rootURL,
+            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return nil
+        }
+        var results: [URL] = []
+        for item in level1 {
+            let ext = item.pathExtension.lowercased()
+            if ext == "exe" || ext == "msi" {
+                results.append(item)
+            } else if maxDepth > 1 {
+                let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                if isDir,
+                   let level2 = try? fm.contentsOfDirectory(
+                       at: item,
+                       includingPropertiesForKeys: [.isRegularFileKey],
+                       options: [.skipsHiddenFiles]
+                   ) {
+                    for sub in level2 {
+                        let subExt = sub.pathExtension.lowercased()
+                        if subExt == "exe" || subExt == "msi" {
+                            results.append(sub)
+                        }
+                    }
+                }
+            }
+        }
+        return results
+    }
+
+    private static func matchTokens(from raw: String) -> [String] {
+        let ignored: Set<String> = ["bottle", "install", "setup", "exe", "game", "win10", "win11", "x64", "x86"]
+        return raw.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 4 && !ignored.contains($0) }
     }
 
     public static func sanitizedFolderName(from title: String) -> String {

@@ -1003,6 +1003,53 @@ struct NotOverCoreTests {
             #expect(throws: NotOverError.self) {
                 _ = try service.inspectImportedFile(at: evilArchive)
             }
+
+            // 4. Multi-part installer bundling (.exe + -1.bin + -2.bin) and log/Downloads discovery
+            let dlDir = tempRoot.appendingPathComponent("Downloads", isDirectory: true)
+            let installerSubdir = dlDir.appendingPathComponent("factorio_77293", isDirectory: true)
+            try fm.createDirectory(at: installerSubdir, withIntermediateDirectories: true)
+            let setupMain = installerSubdir.appendingPathComponent("setup_factorio_space_age.exe")
+            let bin1 = installerSubdir.appendingPathComponent("setup_factorio_space_age-1.bin")
+            let bin2 = installerSubdir.appendingPathComponent("setup_factorio_space_age-2.bin")
+            let unrelatedOther = installerSubdir.appendingPathComponent("setup_factorio_base.exe")
+            try Data("MZ".utf8).write(to: setupMain)
+            try Data(repeating: 0x11, count: 64).write(to: bin1)
+            try Data(repeating: 0x22, count: 32).write(to: bin2)
+            try Data("MZ".utf8).write(to: unrelatedOther)
+
+            let companions = NotOverRecipeService.installerCompanionFiles(for: setupMain)
+            #expect(companions.map(\.lastPathComponent) == [
+                "setup_factorio_space_age.exe",
+                "setup_factorio_space_age-1.bin",
+                "setup_factorio_space_age-2.bin"
+            ])
+
+            let installerArchive = tempRoot.appendingPathComponent("FactorioInstaller.notover")
+            let installerRecipe = service.synthesizeRecipe(
+                from: game,
+                bottle: bottle,
+                acquisitionKind: .installerRequired,
+                installerFileName: setupMain.lastPathComponent,
+                preferInnoextract: true
+            )
+            try service.exportNotOverArchive(
+                recipe: installerRecipe,
+                iconPNGData: nil,
+                payloadSourceURLs: companions,
+                to: installerArchive
+            )
+            let inspectedInstaller = try service.inspectImportedFile(at: installerArchive)
+            #expect(inspectedInstaller.payloadEntries.contains("payload/setup_factorio_space_age.exe"))
+            #expect(inspectedInstaller.payloadEntries.contains("payload/setup_factorio_space_age-1.bin"))
+            #expect(inspectedInstaller.payloadEntries.contains("payload/setup_factorio_space_age-2.bin"))
+            #expect(!inspectedInstaller.payloadEntries.contains("payload/setup_factorio_base.exe"))
+
+            let matchedInDownloads = service.discoverInstallerSource(
+                for: bottle,
+                gameTitle: "Factorio Space Age",
+                downloadsDirURL: dlDir
+            )
+            #expect(matchedInDownloads?.installerFileName == "setup_factorio_space_age.exe")
         }
     }
 }
