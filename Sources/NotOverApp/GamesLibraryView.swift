@@ -87,6 +87,9 @@ struct GamesLibraryView: View {
                                         onExportApp: {
                                             store.exportAppShortcut(for: game)
                                         },
+                                        onForceKillBottle: {
+                                            store.forceStopBottleProcesses(bottleId: game.bottleId)
+                                        },
                                         onDelete: {
                                             Task { await store.deleteGame(game, alsoDeleteBottle: true) }
                                         }
@@ -190,6 +193,7 @@ private struct GameGridCard: View {
     let onEditGame: () -> Void
     let onExportRecipe: () -> Void
     let onExportApp: () -> Void
+    let onForceKillBottle: () -> Void
     let onDelete: () -> Void
 
     private var isRetinaHiDPI: Bool {
@@ -252,6 +256,11 @@ private struct GameGridCard: View {
                                 onExportApp()
                             } label: {
                                 Label("Export .app Shortcut", systemImage: "arrow.up.forward.app")
+                            }
+                            Button(role: .destructive) {
+                                onForceKillBottle()
+                            } label: {
+                                Label("Force Kill Wine Processes", systemImage: "xmark.octagon")
                             }
                             Divider()
                             Button(role: .destructive) {
@@ -361,6 +370,9 @@ private struct GameGridCard: View {
             }
             Button("Export .app Shortcut") {
                 onExportApp()
+            }
+            Button("Force Kill Wine Processes", role: .destructive) {
+                onForceKillBottle()
             }
             Divider()
             Button("Delete Game & Bottle", role: .destructive) {

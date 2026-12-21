@@ -35,6 +35,25 @@ public actor WineProcessSupervisor {
         var stopRequested: Bool
     }
 
+    private final class ActivityAssertion: @unchecked Sendable {
+        private var token: (any NSObjectProtocol)?
+        init(reason: String) {
+            self.token = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep],
+                reason: reason
+            )
+        }
+        func end() {
+            if let token {
+                ProcessInfo.processInfo.endActivity(token)
+                self.token = nil
+            }
+        }
+        deinit {
+            end()
+        }
+    }
+
     private var activeSessions: [UUID: TrackedSession] = [:]
     private let telemetrySampler = MachTelemetrySampler()
 
@@ -81,6 +100,9 @@ public actor WineProcessSupervisor {
         waitForPrefixChildren: Bool? = nil,
         onTelemetry: (@Sendable (ProcessTelemetrySnapshot) async -> Void)? = nil
     ) async throws -> ProcessExitSummary {
+        let activity = ActivityAssertion(reason: "Supervising Wine session for \(plan.title)")
+        defer { activity.end() }
+
         try preparePreLaunchFilesystem(for: plan, logBuffer: logBuffer)
 
         let binaryPath = plan.wineExecutableURL.path
@@ -349,15 +371,42 @@ public actor WineProcessSupervisor {
         )
     }
 
+    @discardableResult
     public func reapPrefix(
+        wineserverURL: URL,
+        prefixURL: URL,
+        baseEnvironment: [String: String] = [:],
+        graceSeconds: Double = 1.5,
+        logBuffer: LogRingBuffer = LogRingBuffer()
+    ) async -> Bool {
+        await reapProcessGroup(
+            pgid: 0,
+            wineserverURL: wineserverURL,
+            prefixURL: prefixURL,
+            environment: baseEnvironment,
+            graceSeconds: graceSeconds,
+            logBuffer: logBuffer
+        )
+    }
+
+    /// Reaps orphaned processes still bound to `prefixURL` when no tracked session owns it.
+    @discardableResult
+    public func reapOrphanedPrefixIfIdle(
         wineserverURL: URL,
         prefixURL: URL,
         baseEnvironment: [String: String] = [:]
     ) async -> Bool {
-        await runWineserverKill(
+        let targetStd = prefixURL.standardizedFileURL.path
+        let isTracked = activeSessions.values.contains {
+            $0.plan.prefixURL.standardizedFileURL.path == targetStd
+        }
+        guard !isTracked else { return true }
+        guard !Self.inspectProcessesInPrefix(prefixURL.path).isEmpty else { return true }
+        return await reapPrefix(
             wineserverURL: wineserverURL,
             prefixURL: prefixURL,
-            environment: baseEnvironment
+            baseEnvironment: baseEnvironment,
+            graceSeconds: 1.0
         )
     }
 
@@ -400,7 +449,7 @@ public actor WineProcessSupervisor {
 
         let graceTicks = max(1, Int((graceSeconds * 1000.0) / 50.0))
         for _ in 0..<graceTicks {
-            let pgidAlive = (kill(-pgid, 0) == 0 || errno != ESRCH)
+            let pgidAlive = pgid > 0 && (kill(-pgid, 0) == 0 || errno != ESRCH)
             let prefixAlive = !Self.inspectProcessesInPrefix(prefixURL.path).isEmpty
             if !pgidAlive && !prefixAlive {
                 return true
@@ -412,11 +461,13 @@ public actor WineProcessSupervisor {
             source: .supervisor,
             line: "[REAPER] Stray processes still active in PGID \(pgid) / prefix; sending SIGTERM."
         )
-        _ = kill(-pgid, SIGTERM)
+        if pgid > 0 {
+            _ = kill(-pgid, SIGTERM)
+        }
         _ = Self.signalProcessesMatchingPrefix(prefixURL.path, signal: SIGTERM)
 
         for _ in 0..<8 {
-            let pgidAlive = (kill(-pgid, 0) == 0 || errno != ESRCH)
+            let pgidAlive = pgid > 0 && (kill(-pgid, 0) == 0 || errno != ESRCH)
             let prefixAlive = !Self.inspectProcessesInPrefix(prefixURL.path).isEmpty
             if !pgidAlive && !prefixAlive {
                 return true
@@ -428,11 +479,28 @@ public actor WineProcessSupervisor {
             source: .supervisor,
             line: "[REAPER] Escalating SIGKILL to PGID \(pgid) and prefix processes."
         )
-        _ = kill(-pgid, SIGKILL)
+        _ = await runWineserverKill(
+            wineserverURL: wineserverURL,
+            prefixURL: prefixURL,
+            environment: environment,
+            forceKill9: true
+        )
+        if pgid > 0 {
+            _ = kill(-pgid, SIGKILL)
+        }
         _ = Self.signalProcessesMatchingPrefix(prefixURL.path, signal: SIGKILL)
-        try? await Task.sleep(for: .milliseconds(50))
 
-        let pgidGone = (kill(-pgid, 0) != 0 && errno == ESRCH)
+        // Allow kernel teardown for large Chromium/Wine helper address spaces before final check.
+        for _ in 0..<20 {
+            let pgidGone = pgid <= 0 || (kill(-pgid, 0) != 0 && errno == ESRCH)
+            let prefixGone = Self.inspectProcessesInPrefix(prefixURL.path).isEmpty
+            if pgidGone && prefixGone {
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        let pgidGone = pgid <= 0 || (kill(-pgid, 0) != 0 && errno == ESRCH)
         let prefixGone = Self.inspectProcessesInPrefix(prefixURL.path).isEmpty
         return pgidGone && prefixGone
     }
@@ -653,21 +721,33 @@ public actor WineProcessSupervisor {
     }
 
     private static func inspectProcessesInPrefix(_ prefixPath: String) -> [PrefixProcessInfo] {
-        let standardized = URL(fileURLWithPath: prefixPath).standardizedFileURL.path
+        let rawURL = URL(fileURLWithPath: prefixPath)
+        let standardized = rawURL.standardizedFileURL.path
+        let resolved = rawURL.resolvingSymlinksInPath().path
         let envTargets: Set<String> = [
             "WINEPREFIX=\(prefixPath)",
-            "WINEPREFIX=\(standardized)"
+            "WINEPREFIX=\(standardized)",
+            "WINEPREFIX=\(resolved)"
         ]
 
-        let bufferSize = proc_listallpids(nil, 0)
-        guard bufferSize > 0 else { return [] }
+        // Darwin proc_listallpids returns PID count (not bytes).
+        let estimatedCount = proc_listallpids(nil, 0)
+        guard estimatedCount > 0 else { return [] }
 
-        var pids = [pid_t](repeating: 0, count: Int(bufferSize) + 64)
-        let actualBytes = pids.withUnsafeMutableBytes { rawBuf in
-            proc_listallpids(rawBuf.baseAddress, Int32(rawBuf.count))
+        var capacity = Int(estimatedCount) + 256
+        var pids = [pid_t](repeating: 0, count: capacity)
+        var actualCount = pids.withUnsafeMutableBytes { rawBuf in
+            Int(proc_listallpids(rawBuf.baseAddress, Int32(rawBuf.count)))
         }
-        guard actualBytes > 0 else { return [] }
-        let count = Int(actualBytes) / MemoryLayout<pid_t>.size
+        if actualCount >= capacity {
+            capacity = actualCount + 512
+            pids = [pid_t](repeating: 0, count: capacity)
+            actualCount = pids.withUnsafeMutableBytes { rawBuf in
+                Int(proc_listallpids(rawBuf.baseAddress, Int32(rawBuf.count)))
+            }
+        }
+        guard actualCount > 0 else { return [] }
+        let count = min(actualCount, pids.count)
 
         var argmax: Int32 = 0
         var argmaxSize = MemoryLayout<Int32>.size

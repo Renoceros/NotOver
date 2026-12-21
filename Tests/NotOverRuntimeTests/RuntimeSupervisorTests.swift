@@ -270,4 +270,67 @@ struct RuntimeSupervisorTests {
         #expect(logs.contains(where: { $0.contains("[HANDOFF]") && $0.contains("HYP.exe") }))
         #expect(logs.contains(where: { $0.contains("CHAINED_CHILD_DONE") }))
     }
+
+    @Test("WineProcessSupervisor reaps detached SIGTERM-ignoring prefix orphans holding pipe FDs")
+    func supervisorReapsOrphanedSigtermIgnoringHelperViaReapPrefix() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("notover-orphan-\(UUID().uuidString)")
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let prefixURL = tempRoot.appendingPathComponent("prefix")
+        try fm.createDirectory(at: prefixURL, withIntermediateDirectories: true)
+
+        let mockWineserverURL = tempRoot.appendingPathComponent("wineserver")
+        try "#!/bin/sh\nexit 0\n".write(to: mockWineserverURL, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockWineserverURL.path)
+
+        let helperSourceURL = tempRoot.appendingPathComponent("stubborn_helper.c")
+        let helperBinaryURL = tempRoot.appendingPathComponent("HYPHelper")
+        let helperSource = """
+        #include <signal.h>
+        #include <unistd.h>
+        int main(void) {
+            signal(SIGTERM, SIG_IGN);
+            setsid();
+            for (;;) { sleep(1); }
+            return 0;
+        }
+        """
+        try helperSource.write(to: helperSourceURL, atomically: true, encoding: .utf8)
+        let compileProc = Process()
+        compileProc.executableURL = URL(fileURLWithPath: "/usr/bin/clang")
+        compileProc.arguments = [helperSourceURL.path, "-o", helperBinaryURL.path]
+        try compileProc.run()
+        compileProc.waitUntilExit()
+        #expect(compileProc.terminationStatus == 0)
+
+        let proc = Process()
+        proc.executableURL = helperBinaryURL
+        proc.environment = ["WINEPREFIX": prefixURL.path]
+        try proc.run()
+        defer {
+            if proc.isRunning {
+                kill(proc.processIdentifier, SIGKILL)
+            }
+        }
+
+        // Wait briefly so XNU commits setsid() & KERN_PROCARGS2 before reaping.
+        try await Task.sleep(for: .milliseconds(150))
+
+        let supervisor = WineProcessSupervisor()
+        let logBuffer = LogRingBuffer(capacity: 128)
+        let clean = await supervisor.reapOrphanedPrefixIfIdle(
+            wineserverURL: mockWineserverURL,
+            prefixURL: prefixURL,
+            baseEnvironment: ["WINEPREFIX": prefixURL.path]
+        )
+        #expect(clean == true)
+
+        for _ in 0..<20 where kill(proc.processIdentifier, 0) == 0 {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(kill(proc.processIdentifier, 0) != 0)
+        _ = logBuffer
+    }
 }

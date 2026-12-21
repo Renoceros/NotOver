@@ -111,6 +111,13 @@ struct InfrastructureView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 8) {
+                Button("Force Kill") {
+                    store.forceStopBottleProcesses(bottleId: bottle.bottleId)
+                }
+                .controlSize(.small)
+                .disabled(store.isBusy)
+                .help("Terminate any running or hung Wine processes in this bottle")
+
                 Button("Run Installer...") {
                     selectedBottleForInstaller = bottle
                 }

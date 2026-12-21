@@ -595,6 +595,13 @@ public final class AppStore {
                     engineRootURL: engineRootURL
                 )
 
+                let resolvedEngine = engine.resolvedPaths(rootDirectory: engineRootURL)
+                _ = await currentSupervisor.reapOrphanedPrefixIfIdle(
+                    wineserverURL: resolvedEngine.wineserverBinaryURL,
+                    prefixURL: prefixURL,
+                    baseEnvironment: plan.environment
+                )
+
                 let ts = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
                 let logURL = currentPaths.logsDirURL.appendingPathComponent("\(ts)-\(game.gameId.uuidString).log")
                 let logBuffer = LogRingBuffer(capacity: 2000, logFileURL: logURL)
@@ -642,6 +649,42 @@ public final class AppStore {
     public func stopGame(_ game: GameProfile) {
         Task {
             await supervisor.stop(gameId: game.gameId)
+        }
+    }
+
+    public func forceStopBottleProcesses(bottleId: UUID) {
+        isBusy = true
+        statusMessage = "[REAPER] Stopping all Wine processes for bottle..."
+        Task {
+            defer { self.isBusy = false }
+            do {
+                let (bottle, _, prefixURL) = try bottleService.loadBottle(id: bottleId)
+                let linkedGames = games.filter { $0.bottleId == bottleId }
+                for linked in linkedGames {
+                    await supervisor.stop(gameId: linked.gameId)
+                }
+
+                let wineserverURL: URL
+                if let pair = try? await engineRegistry.engine(id: bottle.engineId) {
+                    wineserverURL = pair.manifest.resolvedPaths(rootDirectory: pair.rootURL).wineserverBinaryURL
+                } else {
+                    wineserverURL = URL(fileURLWithPath: "/usr/bin/false")
+                }
+
+                let clean = await supervisor.reapPrefix(
+                    wineserverURL: wineserverURL,
+                    prefixURL: prefixURL
+                )
+                for linked in linkedGames {
+                    runningGameIds.remove(linked.gameId)
+                    liveTelemetry.removeValue(forKey: linked.gameId)
+                }
+                statusMessage = clean
+                    ? "[REAPER] Cleaned all Wine processes in '\(bottle.displayName)'."
+                    : "[REAPER] Attempted Wine process cleanup for '\(bottle.displayName)'."
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
