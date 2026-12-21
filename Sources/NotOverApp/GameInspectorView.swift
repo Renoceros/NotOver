@@ -2,6 +2,7 @@ import SwiftUI
 import NotOverModels
 
 struct GameInspectorView: View {
+    @Environment(\.dismiss) private var dismiss
     @Bindable var store: AppStore
     let game: GameProfile
     @State private var showEnvPreview = false
@@ -11,65 +12,83 @@ struct GameInspectorView: View {
         store.runningGameIds.contains(game.gameId)
     }
 
+    private var bottle: BottleConfig? {
+        store.bottles.first { $0.bottleId == game.bottleId }
+    }
+
+    private var displaySummary: String {
+        guard let bottle else { return "Default Bottle" }
+        let mode = bottle.displayConfig.retinaMode ? "Retina" : "Standard"
+        return "\(bottle.displayName) · \(mode) \(bottle.displayConfig.dpi) DPI"
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                headerSection
-                Divider()
+                heroCard
                 graphicsRoutingSection
-                peTelemetrySection
                 benchmarkSection
-                environmentPreviewSection
+                technicalDetailsSection
             }
             .padding(24)
+            .frame(maxWidth: 980, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
+        .navigationTitle(game.title)
         .sheet(isPresented: $showBottleSettings) {
             BottleSettingsSheet(store: store, game: game)
         }
     }
 
-    private var headerSection: some View {
-        HStack(alignment: .top, spacing: 16) {
-            GameIconView(game: game, size: 54)
+    private var heroCard: some View {
+        HStack(alignment: .center, spacing: 18) {
+            GameIconView(game: game, size: 76)
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Text("[RUNG \(game.ladderRung)]")
-                        .font(.caption.monospaced().bold())
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
-                        .fixedSize()
-
                     Text(game.title)
-                        .font(.title.bold())
+                        .font(.title2.bold())
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .help(game.title)
+
+                    if isRunning {
+                        Text("Running")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.green.opacity(0.18), in: Capsule())
+                            .foregroundStyle(.green)
+                            .fixedSize()
+                    }
                 }
 
-                Text(game.executablePath)
-                    .font(.caption.monospaced())
+                Text(displaySummary)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .textSelection(.enabled)
-                    .help(game.executablePath)
 
                 if let sample = store.liveTelemetry[game.gameId] {
                     Text(
                         String(
-                            format: "[LIVE] PID %d · Footprint %.1f MB (Peak %.1f MB) · Elapsed %.0fs",
+                            format: "PID %d · Footprint %.1f MB (Peak %.1f MB) · %.0fs",
                             sample.pid,
                             sample.physicalFootprintMb,
                             sample.peakPhysicalFootprintMb,
                             sample.elapsedSeconds
                         )
                     )
-                    .font(.caption.monospaced())
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(.green)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                } else {
+                    Text(game.graphicsRoute.backend.displayLabel)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -89,8 +108,8 @@ struct GameInspectorView: View {
                     Button {
                         store.launchGame(game)
                     } label: {
-                        Label("Launch", systemImage: "play.fill")
-                            .padding(.horizontal, 10)
+                        Label("Play", systemImage: "play.fill")
+                            .padding(.horizontal, 12)
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(store.engines.isEmpty)
@@ -100,10 +119,10 @@ struct GameInspectorView: View {
                 Button {
                     showBottleSettings = true
                 } label: {
-                    Label("Bottle", systemImage: "slider.horizontal.3")
+                    Label("Display & Bottle", systemImage: "slider.horizontal.3")
                 }
                 .disabled(isRunning)
-                .help("Configure this game's APFS bottle: Engine Bundle, Windows version, sync mode, Retina DPI, virtual desktop, and dependency verbs")
+                .help("Configure this game's APFS bottle: Retina 2x / 192 DPI scaling, Engine Bundle, Windows version, sync mode, and dependency verbs")
 
                 Button {
                     store.exportAppShortcut(for: game)
@@ -113,7 +132,10 @@ struct GameInspectorView: View {
                 .help("Create a lightweight ~8 KB Spotlight/Dock launcher shortcut in ~/Applications/NotOver Games/ (does not copy game files)")
 
                 Button(role: .destructive) {
-                    Task { await store.deleteGame(game, alsoDeleteBottle: true) }
+                    Task {
+                        await store.deleteGame(game, alsoDeleteBottle: true)
+                        dismiss()
+                    }
                 } label: {
                     Image(systemName: "trash")
                 }
@@ -123,10 +145,16 @@ struct GameInspectorView: View {
             }
             .fixedSize()
         }
+        .padding(18)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.primary.opacity(0.1), lineWidth: 1)
+        )
     }
 
     private var graphicsRoutingSection: some View {
-        GroupBox("Graphics Translation & Metal 4 Routing") {
+        GroupBox("Graphics Translation & Display") {
             VStack(alignment: .leading, spacing: 12) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 16) {
@@ -172,9 +200,18 @@ struct GameInspectorView: View {
                     }
                 }
 
-                Text("Selection Mode: \(game.graphicsRoute.selectionMode.rawValue)")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                HStack {
+                    Text("Routing Mode: \(game.graphicsRoute.selectionMode == .autoFromPe ? "Automatic (PE Detected)" : "Manual Override")")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Adjust Retina / DPI...") {
+                        showBottleSettings = true
+                    }
+                    .controlSize(.small)
+                    .disabled(isRunning)
+                    .help("Open Display & Bottle settings to toggle Retina Mode and LogPixels DPI (192 DPI for native 2x sharpness)")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
@@ -241,52 +278,11 @@ struct GameInspectorView: View {
         .help("Overlay Apple's native Metal Performance HUD (FPS, frame time, GPU memory) on the game window")
     }
 
-    private var peTelemetrySection: some View {
-        GroupBox("Static PE Binary Telemetry (NotOverPE)") {
-            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
-                GridRow {
-                    Text("PE Architecture:")
-                        .foregroundStyle(.secondary)
-                    Text("\(game.peMetadata.machine.rawValue) (64-bit: \(game.peMetadata.is64Bit ? "true" : "false"))")
-                        .font(.body.monospaced())
-                }
-                GridRow {
-                    Text("Subsystem & Alignment:")
-                        .foregroundStyle(.secondary)
-                    Text("\(game.peMetadata.subsystem.rawValue) · \(game.peMetadata.sectionAlignmentBytes) bytes")
-                        .font(.body.monospaced())
-                }
-                GridRow {
-                    Text("Imported Graphics APIs:")
-                        .foregroundStyle(.secondary)
-                    Text(game.peMetadata.importedGraphicsApis.map(\.rawValue).joined(separator: ", "))
-                        .font(.body.monospaced())
-                }
-                GridRow {
-                    Text("Detected Runtime Tags:")
-                        .foregroundStyle(.secondary)
-                    Text(game.peMetadata.detectedRuntimeTags.map(\.rawValue).joined(separator: ", "))
-                        .font(.body.monospaced())
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10)
-
-            if game.peMetadata.detectedRuntimeTags.contains(.steamstubDrm) {
-                Text("[STEAMSTUB DRM] Executable contains a Valve .bind section (exits 53 without active Steam). Install 'steam_client' in Bottle Settings to launch via Steam.")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.orange)
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 10)
-            }
-        }
-    }
-
     private var benchmarkSection: some View {
-        GroupBox("Latest Hardware Telemetry Benchmark") {
+        GroupBox("Performance & Telemetry") {
             if let bench = game.latestBenchmark {
                 LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 120, maximum: 180), alignment: .leading)],
+                    columns: [GridItem(.adaptive(minimum: 130, maximum: 200), alignment: .leading)],
                     alignment: .leading,
                     spacing: 16
                 ) {
@@ -301,13 +297,13 @@ struct GameInspectorView: View {
                     )
                     metricItem(
                         label: "Zero-Orphan Reap",
-                        value: bench.cleanShutdownVerified.map { $0 ? "[PASS]" : "[FAIL]" } ?? "—"
+                        value: bench.cleanShutdownVerified.map { $0 ? "Passed" : "Failed" } ?? "—"
                     )
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
             } else {
-                Text("No run recorded yet. Launch the executable to capture Mach unified-memory and reaper metrics.")
+                Text("No run recorded yet. Launch the game to capture unified-memory and process reaper telemetry.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -316,24 +312,76 @@ struct GameInspectorView: View {
         }
     }
 
-    private var environmentPreviewSection: some View {
-        DisclosureGroup("Deterministic Launch Environment Contract", isExpanded: $showEnvPreview) {
-            if let plan = store.synthesizePreviewPlan(for: game) {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(plan.environment.keys.sorted(), id: \.self) { key in
-                        Text("\(key)=\(plan.environment[key] ?? "")")
+    private var technicalDetailsSection: some View {
+        DisclosureGroup("Technical Telemetry & Launch Environment", isExpanded: $showEnvPreview) {
+            VStack(alignment: .leading, spacing: 14) {
+                Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
+                    GridRow {
+                        Text("Executable Path:")
+                            .foregroundStyle(.secondary)
+                        Text(game.executablePath)
                             .font(.caption.monospaced())
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                             .textSelection(.enabled)
+                            .help(game.executablePath)
+                    }
+                    GridRow {
+                        Text("PE Architecture:")
+                            .foregroundStyle(.secondary)
+                        Text("\(game.peMetadata.machine.rawValue) (64-bit: \(game.peMetadata.is64Bit ? "true" : "false")) · Ladder Rung \(game.ladderRung)")
+                            .font(.caption.monospaced())
+                    }
+                    GridRow {
+                        Text("Subsystem & Alignment:")
+                            .foregroundStyle(.secondary)
+                        Text("\(game.peMetadata.subsystem.rawValue) · \(game.peMetadata.sectionAlignmentBytes) bytes")
+                            .font(.caption.monospaced())
+                    }
+                    GridRow {
+                        Text("Imported Graphics APIs:")
+                            .foregroundStyle(.secondary)
+                        Text(game.peMetadata.importedGraphicsApis.map(\.rawValue).joined(separator: ", "))
+                            .font(.caption.monospaced())
+                    }
+                    GridRow {
+                        Text("Detected Runtime Tags:")
+                            .foregroundStyle(.secondary)
+                        Text(game.peMetadata.detectedRuntimeTags.map(\.rawValue).joined(separator: ", "))
+                            .font(.caption.monospaced())
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
-            } else {
-                Text("Assigned Engine or Bottle unavailable.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+
+                if game.peMetadata.detectedRuntimeTags.contains(.steamstubDrm) {
+                    Text("Executable contains a Valve .bind section (exits 53 without active Steam). Install 'steam_client' in Bottle Settings to launch via Steam.")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.orange)
+                }
+
+                if let plan = store.synthesizePreviewPlan(for: game) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if !plan.arguments.isEmpty {
+                            Text("ARGS=\(plan.arguments.joined(separator: " "))")
+                                .font(.caption.monospaced())
+                                .textSelection(.enabled)
+                        }
+                        ForEach(plan.environment.keys.sorted(), id: \.self) { key in
+                            Text("\(key)=\(plan.environment[key] ?? "")")
+                                .font(.caption.monospaced())
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                } else {
+                    Text("Assigned Engine or Bottle unavailable.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
         }
     }
 

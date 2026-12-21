@@ -7,9 +7,9 @@ struct NotOverApplication: App {
     @State private var store = AppStore()
 
     var body: some Scene {
-        WindowGroup("NotOver — Zero-VM FOSS Game Orchestrator") {
+        WindowGroup("NotOver") {
             RootWorkspaceView(store: store)
-                .frame(minWidth: 980, minHeight: 640)
+                .frame(minWidth: 980, minHeight: 660)
                 .task {
                     if let logoURL = Bundle.main.url(forResource: "NotOverLogo", withExtension: "png"),
                        let img = NSImage(contentsOf: logoURL) {
@@ -29,46 +29,42 @@ struct NotOverApplication: App {
     }
 }
 
+enum AppTab: Hashable {
+    case library
+    case infrastructure
+    case diagnostics
+}
+
 struct RootWorkspaceView: View {
     @Bindable var store: AppStore
+    @State private var selectedTab: AppTab = .library
     @State private var showAddLocalSheet = false
     @State private var showRunInstallerSheet = false
     @State private var showSteamDepotSheet = false
-    @State private var showEngineCatalogSheet = false
 
     var body: some View {
-        NavigationSplitView {
-            SidebarLibraryView(
-                store: store,
-                onAddLocal: { showAddLocalSheet = true },
-                onAddSteamDepot: { showSteamDepotSheet = true }
-            )
-            .navigationSplitViewColumnWidth(min: 250, ideal: 280, max: 340)
-        } detail: {
-            VStack(spacing: 0) {
-                StatusBannerStrip(store: store)
+        VStack(spacing: 0) {
+            StatusBannerStrip(store: store, onOpenConsole: {
+                selectedTab = .diagnostics
+            })
 
-                if let game = store.selectedGame {
-                    GameInspectorView(store: store, game: game)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    EmptyLibraryStateView(
-                        hasEngine: !store.engines.isEmpty,
+            TabView(selection: $selectedTab) {
+                Tab("Games", systemImage: "square.grid.2x2.fill", value: AppTab.library) {
+                    GamesLibraryView(
+                        store: store,
                         onAddLocal: { showAddLocalSheet = true },
                         onRunInstaller: { showRunInstallerSheet = true },
-                        onInstallPicoPark: {
-                            store.installSteamWindowsDepot(
-                                appId: 239030,
-                                title: "Papers, Please",
-                                ladderRung: 1
-                            )
-                        }
+                        onAddSteamDepot: { showSteamDepotSheet = true }
                     )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
-                Divider()
-                LiveConsoleDrawer(store: store)
+                Tab("Bottles & Engines", systemImage: "shippingbox.fill", value: AppTab.infrastructure) {
+                    InfrastructureView(store: store)
+                }
+
+                Tab("Console & Tools", systemImage: "terminal.fill", value: AppTab.diagnostics) {
+                    DiagnosticsView(store: store)
+                }
             }
         }
         .toolbar {
@@ -76,7 +72,7 @@ struct RootWorkspaceView: View {
                 Button {
                     showAddLocalSheet = true
                 } label: {
-                    Label("Add Windows .exe", systemImage: "plus.app")
+                    Label("Add Game", systemImage: "plus")
                 }
                 .help("Select a local Windows .exe, inspect its PE headers, and create an isolated APFS bottle")
 
@@ -90,23 +86,9 @@ struct RootWorkspaceView: View {
                 Button {
                     showSteamDepotSheet = true
                 } label: {
-                    Label("Install Steam Depot", systemImage: "arrow.down.circle")
+                    Label("Steam Depot", systemImage: "arrow.down.circle")
                 }
                 .help("Download a Windows Steam game depot directly via DepotDownloader QR login without touching macOS Steam")
-
-                Button {
-                    showEngineCatalogSheet = true
-                } label: {
-                    Label("Engines", systemImage: "shippingbox")
-                }
-                .help("Manage installed FOSS Engine Bundles, fetch checksummed engine catalogs, or register NotOver in Steam Play")
-
-                Button {
-                    store.isConsoleExpanded.toggle()
-                } label: {
-                    Label("Console", systemImage: "terminal")
-                }
-                .help("Show or hide the live Wine runtime log and Steam QR console drawer")
 
                 Button {
                     Task { await store.reloadAll() }
@@ -125,112 +107,16 @@ struct RootWorkspaceView: View {
         .sheet(isPresented: $showSteamDepotSheet) {
             InstallSteamDepotSheet(store: store)
         }
-        .sheet(isPresented: $showEngineCatalogSheet) {
-            EngineCatalogView(store: store)
-        }
-    }
-}
-
-struct SidebarLibraryView: View {
-    @Bindable var store: AppStore
-    let onAddLocal: () -> Void
-    let onAddSteamDepot: () -> Void
-
-    var body: some View {
-        List(selection: $store.selectedGameId) {
-            Section("Windows Games (\(store.games.count))") {
-                if store.games.isEmpty {
-                    Text("No games added yet")
-                        .foregroundStyle(.secondary)
-                        .font(.callout)
-                } else {
-                    ForEach(store.games) { game in
-                        HStack(spacing: 8) {
-                            GameIconView(game: game, size: 28)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 4) {
-                                    Text(game.title)
-                                        .font(.body.weight(.medium))
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Text("[R\(game.ladderRung)]")
-                                        .font(.caption2.monospaced().bold())
-                                        .foregroundStyle(.secondary)
-                                        .fixedSize()
-                                }
-                                Text("\(game.peMetadata.machine.rawValue) · \(game.graphicsRoute.backend.rawValue)")
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                            }
-
-                            Spacer(minLength: 4)
-
-                            if store.runningGameIds.contains(game.gameId) {
-                                Text("ACTIVE")
-                                    .font(.caption2.monospaced().bold())
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.green.opacity(0.2), in: Capsule())
-                                    .foregroundStyle(.green)
-                                    .fixedSize()
-                            }
-                        }
-                        .tag(game.gameId)
-                    }
-                }
-            }
-
-            Section("FOSS Engines (\(store.engines.count))") {
-                if store.engines.isEmpty {
-                    Text("No Engine Bundles found")
-                        .foregroundStyle(.orange)
-                        .font(.caption)
-                } else {
-                    ForEach(store.engines) { item in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.manifest.engineId)
-                                .font(.caption.monospaced().bold())
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Text("Wine \(item.manifest.components.wine.version) · \(item.manifest.translationProfile.rawValue)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                    }
-                }
-            }
-
-            Section("APFS Bottles (\(store.bottles.count))") {
-                ForEach(store.bottles) { bottle in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(bottle.displayName)
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text("\(bottle.windowsVersion.rawValue) · \(bottle.syncPrimitive.rawValue) · Vault: \(bottle.shaderVaultEnabled ? "ON" : "OFF")")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                }
-            }
-        }
-        .listStyle(.sidebar)
     }
 }
 
 struct StatusBannerStrip: View {
     let store: AppStore
+    let onOpenConsole: () -> Void
 
     var body: some View {
         if let error = store.errorMessage {
-            HStack {
+            HStack(spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
                 Text(error)
@@ -238,6 +124,13 @@ struct StatusBannerStrip: View {
                     .lineLimit(2)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Open Console") {
+                    onOpenConsole()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize()
+                .help("Switch to the Console & Tools tab to view full runtime logs")
                 Button("Dismiss") {
                     store.errorMessage = nil
                 }
@@ -246,20 +139,31 @@ struct StatusBannerStrip: View {
                 .fixedSize()
                 .help("Dismiss this error banner")
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(Color.red.opacity(0.12))
-        } else if let status = store.statusMessage {
-            HStack {
-                Image(systemName: "checkmark.circle")
-                    .foregroundStyle(.secondary)
+        } else if let status = store.statusMessage, store.isBusy || !store.runningGameIds.isEmpty {
+            HStack(spacing: 10) {
+                if store.isBusy {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image(systemName: "checkmark.circle")
+                        .foregroundStyle(.secondary)
+                }
                 Text(status)
                     .font(.caption.monospaced())
-                    .lineLimit(2)
+                    .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Console") {
+                    onOpenConsole()
+                }
+                .controlSize(.small)
+                .fixedSize()
+                .help("View live Wine output and QR codes in the Console & Tools tab")
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .background(Color.primary.opacity(0.04))
         }
@@ -280,32 +184,32 @@ struct EmptyLibraryStateView: View {
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
-                    .frame(width: 72, height: 72)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+                    .frame(width: 84, height: 84)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
             } else {
-                Image(systemName: "cpu")
-                    .font(.system(size: 42))
+                Image(systemName: "gamecontroller.fill")
+                    .font(.system(size: 46))
                     .foregroundStyle(.secondary)
             }
 
-            Text("NotOver Zero-VM Orchestrator")
-                .font(.title2.bold())
+            Text("Welcome to NotOver")
+                .font(.title.bold())
 
-            Text("Run unmodified Windows games in a single native macOS arm64 process via open-source translation layers (Wine + FEX-darwin + DXMT + KosmicKrisp).")
+            Text("Play unmodified Windows games natively on Apple Silicon via open-source Wine, FEX, DXMT, and KosmicKrisp.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: 520)
+                .frame(maxWidth: 480)
 
             if !hasEngine {
-                Text("[NOTICE] Assemble or install an open-source Engine Bundle in ~/Library/Application Support/NotOver/Engines/ first.")
-                    .font(.caption.monospaced())
+                Text("No Engine Bundle installed yet. Switch to Bottles & Engines to fetch or register an engine.")
+                    .font(.caption)
                     .foregroundStyle(.orange)
             }
 
             VStack(spacing: 10) {
                 HStack(spacing: 12) {
-                    Button("Add Local Windows .exe") {
+                    Button("Add Windows .exe") {
                         onAddLocal()
                     }
                     .buttonStyle(.borderedProminent)
@@ -318,7 +222,7 @@ struct EmptyLibraryStateView: View {
                     .help("Run a Windows setup .exe or .msi in an isolated bottle, then pick the installed game executable")
                 }
 
-                Button("Fetch Rung 1 MMMVP: Papers, Please (Steam QR)") {
+                Button("Install Sample: Papers, Please (Steam QR)") {
                     onInstallPicoPark()
                 }
                 .buttonStyle(.bordered)

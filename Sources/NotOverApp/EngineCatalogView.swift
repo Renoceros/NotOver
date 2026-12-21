@@ -6,6 +6,25 @@ struct EngineCatalogView: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: AppStore
 
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            EngineCatalogContent(store: store)
+
+            HStack {
+                Spacer()
+                Button("Close") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+                    .help("Close the Engine Catalog sheet")
+            }
+        }
+        .padding(24)
+        .frame(width: 620)
+    }
+}
+
+/// Reusable engine catalog and Steam Play compatibility registration content.
+struct EngineCatalogContent: View {
+    @Bindable var store: AppStore
     @State private var catalogURLText: String = "https://github.com/Renoceros/NotOver/releases/latest/download/engine-catalog.json"
 
     var body: some View {
@@ -46,8 +65,11 @@ struct EngineCatalogView: View {
                                         .truncationMode(.tail)
                                 }
                                 Spacer()
-                                Text("[FOSS-VERIFIED]")
-                                    .font(.caption2.monospaced())
+                                Text("Verified")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color.green.opacity(0.15), in: Capsule())
                                     .foregroundStyle(.green)
                                     .fixedSize()
                             }
@@ -96,8 +118,11 @@ struct EngineCatalogView: View {
                                         }
                                         Spacer()
                                         if alreadyInstalled {
-                                            Text("[INSTALLED]")
-                                                .font(.caption2.monospaced())
+                                            Text("Installed")
+                                                .font(.caption2.weight(.semibold))
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 3)
+                                                .background(Color.green.opacity(0.15), in: Capsule())
                                                 .foregroundStyle(.green)
                                                 .fixedSize()
                                         } else {
@@ -113,21 +138,12 @@ struct EngineCatalogView: View {
                                 }
                             }
                         }
-                        .frame(maxHeight: 160)
+                        .frame(maxHeight: 180)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
             }
-
-            HStack {
-                Spacer()
-                Button("Close") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
-                    .help("Close the Engine Catalog sheet")
-            }
         }
-        .padding(24)
-        .frame(width: 620)
     }
 }

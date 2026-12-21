@@ -1,0 +1,356 @@
+import SwiftUI
+import NotOverModels
+
+/// Primary home library view displaying installed Windows games as a visual card grid.
+struct GamesLibraryView: View {
+    @Bindable var store: AppStore
+    let onAddLocal: () -> Void
+    let onRunInstaller: () -> Void
+    let onAddSteamDepot: () -> Void
+
+    @State private var searchText: String = ""
+    @State private var bottleSettingsGame: GameProfile?
+    @State private var selectedDetailGameId: UUID?
+    @State private var hoveredGameId: UUID?
+
+    private let columns = [
+        GridItem(.adaptive(minimum: 220, maximum: 280), spacing: 18, alignment: .top)
+    ]
+
+    private var filteredGames: [GameProfile] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return store.games }
+        return store.games.filter {
+            $0.title.localizedCaseInsensitiveContains(query)
+                || $0.graphicsRoute.backend.shortDisplayName.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if store.games.isEmpty {
+                    EmptyLibraryStateView(
+                        hasEngine: !store.engines.isEmpty,
+                        onAddLocal: onAddLocal,
+                        onRunInstaller: onRunInstaller,
+                        onInstallPicoPark: {
+                            store.installSteamWindowsDepot(
+                                appId: 239030,
+                                title: "Papers, Please",
+                                ladderRung: 1
+                            )
+                        }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if filteredGames.isEmpty {
+                    ContentUnavailableView.search(text: searchText)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            if !store.runningGameIds.isEmpty {
+                                activeSessionsStrip
+                            }
+
+                            LazyVGrid(columns: columns, spacing: 18) {
+                                ForEach(filteredGames) { game in
+                                    let bottle = store.bottles.first { $0.bottleId == game.bottleId }
+                                    GameGridCard(
+                                        game: game,
+                                        bottle: bottle,
+                                        isRunning: store.runningGameIds.contains(game.gameId),
+                                        isHovered: hoveredGameId == game.gameId,
+                                        canLaunch: !store.engines.isEmpty,
+                                        onOpenDetail: {
+                                            store.selectedGameId = game.gameId
+                                            selectedDetailGameId = game.gameId
+                                        },
+                                        onToggleRun: {
+                                            if store.runningGameIds.contains(game.gameId) {
+                                                store.stopGame(game)
+                                            } else {
+                                                store.launchGame(game)
+                                            }
+                                        },
+                                        onOpenBottleSettings: {
+                                            bottleSettingsGame = game
+                                        },
+                                        onExportApp: {
+                                            store.exportAppShortcut(for: game)
+                                        },
+                                        onDelete: {
+                                            Task { await store.deleteGame(game, alsoDeleteBottle: true) }
+                                        }
+                                    )
+                                    .onHover { hovering in
+                                        hoveredGameId = hovering ? game.gameId : (hoveredGameId == game.gameId ? nil : hoveredGameId)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(24)
+                    }
+                    .scrollEdgeEffectStyle(.soft, for: .top)
+                }
+            }
+            .navigationTitle("Games")
+            .searchable(text: $searchText, placement: .toolbar, prompt: "Search games")
+            .navigationDestination(item: $selectedDetailGameId) { gameId in
+                if let current = store.games.first(where: { $0.gameId == gameId }) {
+                    GameInspectorView(store: store, game: current)
+                } else {
+                    ContentUnavailableView("Game Removed", systemImage: "gamecontroller")
+                }
+            }
+        }
+        .sheet(item: $bottleSettingsGame) { game in
+            BottleSettingsSheet(store: store, game: game)
+        }
+    }
+
+    private var activeSessionsStrip: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(store.games.filter { store.runningGameIds.contains($0.gameId) }) { activeGame in
+                HStack(spacing: 12) {
+                    Circle()
+                        .fill(Color.green)
+                        .frame(width: 8, height: 8)
+                    Text(activeGame.title)
+                        .font(.callout.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let sample = store.liveTelemetry[activeGame.gameId] {
+                        Text(
+                            String(
+                                format: "Running · %.0f MB · %.0fs",
+                                sample.physicalFootprintMb,
+                                sample.elapsedSeconds
+                            )
+                        )
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    } else {
+                        Text("Running")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Details") {
+                        selectedDetailGameId = activeGame.gameId
+                    }
+                    .controlSize(.small)
+                    .help("Open details and live stats for \(activeGame.title)")
+
+                    Button(role: .destructive) {
+                        store.stopGame(activeGame)
+                    } label: {
+                        Label("Stop", systemImage: "stop.fill")
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .help("Terminate \(activeGame.title) and cleanly shut down wineserver")
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(Color.green.opacity(0.28), lineWidth: 1)
+                )
+            }
+        }
+    }
+}
+
+private struct GameGridCard: View {
+    let game: GameProfile
+    let bottle: BottleConfig?
+    let isRunning: Bool
+    let isHovered: Bool
+    let canLaunch: Bool
+    let onOpenDetail: () -> Void
+    let onToggleRun: () -> Void
+    let onOpenBottleSettings: () -> Void
+    let onExportApp: () -> Void
+    let onDelete: () -> Void
+
+    private var isRetinaHiDPI: Bool {
+        guard let bottle else { return false }
+        return bottle.displayConfig.retinaMode && bottle.displayConfig.dpi >= 144
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack(alignment: .topTrailing) {
+                Button(action: onOpenDetail) {
+                    GameArtworkBanner(game: game, cornerRadius: 0, iconSize: 72)
+                        .frame(height: 138)
+                        .frame(maxWidth: .infinity)
+                        .overlay(alignment: .bottomLeading) {
+                            LinearGradient(
+                                colors: [.clear, Color.black.opacity(0.38)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: 44)
+                        }
+                }
+                .buttonStyle(.plain)
+
+                VStack(alignment: .trailing) {
+                    HStack(spacing: 6) {
+                        if isRunning {
+                            Text("Active")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.green.opacity(0.88), in: Capsule())
+                                .foregroundStyle(.white)
+                        }
+
+                        Menu {
+                            Button {
+                                onOpenDetail()
+                            } label: {
+                                Label("Open Details", systemImage: "info.circle")
+                            }
+                            Button {
+                                onOpenBottleSettings()
+                            } label: {
+                                Label("Display & Bottle Settings...", systemImage: "slider.horizontal.3")
+                            }
+                            .disabled(isRunning)
+                            Button {
+                                onExportApp()
+                            } label: {
+                                Label("Export .app Shortcut", systemImage: "arrow.up.forward.app")
+                            }
+                            Divider()
+                            Button(role: .destructive) {
+                                onDelete()
+                            } label: {
+                                Label("Delete Game & Bottle", systemImage: "trash")
+                            }
+                            .disabled(isRunning)
+                        } label: {
+                            Image(systemName: "ellipsis.circle.fill")
+                                .font(.title3)
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(.white, Color.black.opacity(0.45))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("Game actions and bottle settings")
+                    }
+
+                    Spacer()
+
+                    Button(action: onToggleRun) {
+                        Label(isRunning ? "Stop" : "Play", systemImage: isRunning ? "stop.fill" : "play.fill")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.glassProminent)
+                    .tint(isRunning ? .red : .accentColor)
+                    .disabled(!isRunning && !canLaunch)
+                    .opacity(isHovered || isRunning ? 1 : 0.92)
+                    .help(isRunning ? "Stop \(game.title) and reap Wine processes" : "Launch \(game.title)")
+                }
+                .padding(10)
+            }
+            .frame(height: 138)
+
+            Button(action: onOpenDetail) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(game.title)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(game.title)
+
+                    HStack(spacing: 6) {
+                        Text(game.graphicsRoute.backend.shortDisplayName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        Spacer(minLength: 4)
+
+                        if isRetinaHiDPI {
+                            Text("Retina 2x")
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                .foregroundStyle(Color.accentColor)
+                                .fixedSize()
+                        } else if game.latestBenchmark?.status == .verifiedGold {
+                            Text("Verified")
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.green.opacity(0.14), in: Capsule())
+                                .foregroundStyle(.green)
+                                .fixedSize()
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(
+                    isRunning ? Color.green.opacity(0.6) : (isHovered ? Color.primary.opacity(0.22) : Color.primary.opacity(0.1)),
+                    lineWidth: isRunning ? 1.5 : 1
+                )
+        )
+        .shadow(color: .black.opacity(isHovered ? 0.16 : 0.08), radius: isHovered ? 12 : 6, y: isHovered ? 5 : 2)
+        .contextMenu {
+            Button(isRunning ? "Stop" : "Play") {
+                onToggleRun()
+            }
+            Button("Open Details") {
+                onOpenDetail()
+            }
+            Button("Display & Bottle Settings...") {
+                onOpenBottleSettings()
+            }
+            .disabled(isRunning)
+            Button("Export .app Shortcut") {
+                onExportApp()
+            }
+            Divider()
+            Button("Delete Game & Bottle", role: .destructive) {
+                onDelete()
+            }
+            .disabled(isRunning)
+        }
+        .help("Click to inspect \(game.title), or click Play to launch")
+    }
+}
+
+extension GraphicsBackend {
+    /// Concise user-facing graphics label for library cards and summaries.
+    var shortDisplayName: String {
+        switch self {
+        case .dxmtD3d11: return "DXMT · Metal 4"
+        case .dxvkD3d9: return "DXVK · Vulkan"
+        case .d9mtD3d9: return "D9MT · Metal"
+        case .vkd3dProtonD3d12: return "vkd3d-proton · D3D12"
+        case .winevulkanPassthrough: return "Vulkan Passthrough"
+        case .zinkOpengl: return "OpenGL · Zink"
+        case .wined3dVulkan: return "WineD3D · Vulkan"
+        case .gdiSoftware: return "Win32 / OpenGL"
+        }
+    }
+}

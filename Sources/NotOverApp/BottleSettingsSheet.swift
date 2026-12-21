@@ -5,7 +5,20 @@ import NotOverModels
 struct BottleSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: AppStore
-    let game: GameProfile
+    let bottleId: UUID
+    let contextTitle: String
+
+    init(store: AppStore, game: GameProfile) {
+        self.store = store
+        self.bottleId = game.bottleId
+        self.contextTitle = game.title
+    }
+
+    init(store: AppStore, bottle: BottleConfig) {
+        self.store = store
+        self.bottleId = bottle.bottleId
+        self.contextTitle = bottle.displayName
+    }
 
     @State private var bottle: BottleConfig?
     @State private var selectedEngineId: String = ""
@@ -21,12 +34,12 @@ struct BottleSettingsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Bottle & Display Settings — \(game.title)")
+            Text("Bottle & Display Settings — \(contextTitle)")
                 .font(.title3.bold())
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .help(game.title)
+                .help(contextTitle)
 
             if let currentBottle = bottle {
                 ScrollView {
@@ -105,12 +118,45 @@ struct BottleSettingsSheet: View {
                             GridRow {
                                 Text("LogPixels DPI")
                                     .foregroundStyle(.secondary)
-                                HStack(spacing: 12) {
-                                    Slider(value: $dpi, in: 96...384, step: 24)
-                                        .help("Windows UI scaling DPI written to registry LogPixels (96 = 100%, 192 = 200%)")
-                                    Text("\(Int(dpi))")
-                                        .font(.caption.monospaced())
-                                        .frame(width: 36, alignment: .trailing)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 12) {
+                                        Slider(value: $dpi, in: 96...384, step: 24)
+                                            .help("Windows UI scaling DPI written to registry LogPixels (96 = 100%, 192 = 200%)")
+                                        Text("\(Int(dpi))")
+                                            .font(.caption.monospaced())
+                                            .frame(width: 36, alignment: .trailing)
+                                    }
+
+                                    HStack(spacing: 8) {
+                                        Button("1x (96 DPI)") {
+                                            dpi = 96
+                                        }
+                                        .controlSize(.small)
+                                        .help("Standard 100% DPI scaling")
+
+                                        Button("1.5x (144 DPI)") {
+                                            retinaMode = true
+                                            dpi = 144
+                                        }
+                                        .controlSize(.small)
+                                        .help("Enable Retina surface with 150% UI scaling")
+
+                                        Button("2x Mac Retina (192 DPI)") {
+                                            retinaMode = true
+                                            dpi = 192
+                                        }
+                                        .controlSize(.small)
+                                        .buttonStyle(.borderedProminent)
+                                        .help("Recommended for native crisp Mac Retina rendering: enables Retina Mode and 200% Windows DPI")
+                                    }
+
+                                    Text(
+                                        retinaMode && dpi >= 144
+                                            ? "Native Retina HiDPI active: apps render crisp 2x pixels while preserving readable UI scale."
+                                            : "Tip: Enable Retina Mode + 192 DPI (2x Mac Retina) for sharp native text and UI in launchers and games."
+                                    )
+                                    .font(.caption)
+                                    .foregroundStyle(retinaMode && dpi >= 144 ? Color.secondary : Color.orange)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
@@ -196,7 +242,7 @@ struct BottleSettingsSheet: View {
                     .help("Save bottle settings and apply Retina, DPI, and virtual desktop keys to the Wine registry")
                 }
             } else {
-                Text("Bottle configuration not found for ID \(game.bottleId.uuidString).")
+                Text("Bottle configuration not found for ID \(bottleId.uuidString).")
                     .foregroundStyle(.red)
                 HStack {
                     Spacer()
@@ -206,12 +252,12 @@ struct BottleSettingsSheet: View {
             }
         }
         .padding(24)
-        .frame(width: 600)
+        .frame(width: 620)
         .sheet(isPresented: $showRunInstallerSheet) {
-            RunInstallerSheet(store: store, preselectedBottleId: game.bottleId)
+            RunInstallerSheet(store: store, preselectedBottleId: bottleId)
         }
         .onAppear {
-            if let loaded = store.bottles.first(where: { $0.bottleId == game.bottleId }) {
+            if let loaded = store.bottles.first(where: { $0.bottleId == bottleId }) {
                 bottle = loaded
                 selectedEngineId = loaded.engineId
                 retinaMode = loaded.displayConfig.retinaMode

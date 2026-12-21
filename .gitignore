@@ -43,3 +43,4 @@ Logs/
 coverage/
 .venv/
 __pycache__/
+/logs/

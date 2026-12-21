@@ -96,12 +96,33 @@ final class GameIconCache {
         return nil
     }
 
-    /// Scans a PE executable (up to 8 MB) for an embedded PNG icon payload in .rsrc.
+    /// Scans the head (8 MB) and, for large binaries, tail (16 MB) of a PE executable for an embedded PNG icon payload.
     private func extractEmbeddedPNGFromPE(at exeURL: URL) -> NSImage? {
         guard let handle = try? FileHandle(forReadingFrom: exeURL) else { return nil }
         defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: 8 * 1024 * 1024), !data.isEmpty else { return nil }
 
+        let headLimit = 8 * 1024 * 1024
+        if let headData = try? handle.read(upToCount: headLimit), !headData.isEmpty,
+           let img = largestPNG(in: headData) {
+            return img
+        }
+
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: exeURL.path),
+           let fileSize = (attrs[.size] as? NSNumber)?.uint64Value,
+           fileSize > UInt64(headLimit) {
+            let tailWindow: UInt64 = 16 * 1024 * 1024
+            let seekOffset = fileSize > tailWindow ? (fileSize - tailWindow) : UInt64(headLimit)
+            if (try? handle.seek(toOffset: seekOffset)) != nil,
+               let tailData = try? handle.readToEnd(), !tailData.isEmpty,
+               let img = largestPNG(in: tailData) {
+                return img
+            }
+        }
+
+        return nil
+    }
+
+    private func largestPNG(in data: Data) -> NSImage? {
         let pngHeader = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
         let pngFooter = Data([0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82])
 
@@ -154,5 +175,61 @@ struct GameIconView: View {
                 .frame(width: size, height: size)
             }
         }
+    }
+}
+
+/// Atmospheric card/banner artwork backed by the game's icon or a deterministic tonal surface.
+struct GameArtworkBanner: View {
+    let game: GameProfile
+    var cornerRadius: CGFloat = 12
+    var iconSize: CGFloat = 68
+
+    private var accentHue: Double {
+        let sum = game.title.unicodeScalars.reduce(0) { $0 + Int($1.value) }
+        return Double(sum % 360) / 360.0
+    }
+
+    var body: some View {
+        Color.clear
+            .overlay {
+                if let nsImage = GameIconCache.shared.icon(for: game) {
+                    Image(nsImage: nsImage)
+                        .resizable()
+                        .scaledToFill()
+                        .blur(radius: 26)
+                        .scaleEffect(1.3)
+                        .overlay(Color.black.opacity(0.28))
+                } else {
+                    LinearGradient(
+                        colors: [
+                            Color(hue: accentHue, saturation: 0.45, brightness: 0.36),
+                            Color(hue: (accentHue + 0.08).truncatingRemainder(dividingBy: 1.0), saturation: 0.55, brightness: 0.22)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                }
+            }
+            .clipped()
+            .overlay {
+                if let nsImage = GameIconCache.shared.icon(for: game) {
+                    Image(nsImage: nsImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: iconSize, height: iconSize)
+                        .clipShape(RoundedRectangle(cornerRadius: iconSize * 0.22, style: .continuous))
+                        .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: iconSize * 0.22, style: .continuous)
+                                .stroke(Color.white.opacity(0.24), lineWidth: 1)
+                        )
+                } else {
+                    Image(systemName: "gamecontroller.fill")
+                        .font(.system(size: iconSize * 0.52, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 }
