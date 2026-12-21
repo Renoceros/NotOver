@@ -143,7 +143,66 @@ public struct EngineCatalogDownloader: Sendable {
         defer { try? fm.removeItem(at: stagingURL) }
 
         try extractArchive(at: cachedArchiveURL, into: stagingURL)
+        return try finalizeExtractedEngine(from: stagingURL)
+    }
 
+    /// Installs any compressed (`.tar.gz`, `.tgz`, `.tar.xz`) or uncompressed engine bundles
+    /// found in `bundledEnginesDir` when no engines exist under `paths.enginesDirURL`.
+    @discardableResult
+    public func installBundledEnginesIfNeeded(
+        from bundledEnginesDir: URL
+    ) async throws -> [(manifest: EngineManifest, rootURL: URL)] {
+        try paths.ensureDirectoriesExist()
+        let existing = try await EngineRegistryActor(paths: paths).discoverEngines()
+        if !existing.isEmpty {
+            return existing
+        }
+
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: bundledEnginesDir.path) else {
+            return []
+        }
+
+        let items = try fm.contentsOfDirectory(
+            at: bundledEnginesDir,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ).sorted { $0.lastPathComponent < $1.lastPathComponent }
+
+        var installed: [(manifest: EngineManifest, rootURL: URL)] = []
+        for item in items {
+            let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            let lowerName = item.lastPathComponent.lowercased()
+
+            let stagingURL = paths.enginesDirURL.appendingPathComponent(".staging-\(UUID().uuidString)", isDirectory: true)
+            try paths.validateContainment(candidateURL: stagingURL, inside: paths.enginesDirURL)
+            try fm.createDirectory(at: stagingURL, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: stagingURL) }
+
+            if isDir {
+                guard fm.fileExists(atPath: item.appendingPathComponent("manifest.json").path) else {
+                    continue
+                }
+                let copyTarget = stagingURL.appendingPathComponent(item.lastPathComponent, isDirectory: true)
+                try fm.copyItem(at: item, to: copyTarget)
+                installed.append(try finalizeExtractedEngine(from: stagingURL))
+            } else if lowerName.hasSuffix(".tar.gz")
+                        || lowerName.hasSuffix(".tgz")
+                        || lowerName.hasSuffix(".tar.xz")
+                        || lowerName.hasSuffix(".txz")
+                        || lowerName.hasSuffix(".tar.zst")
+                        || lowerName.hasSuffix(".tzst") {
+                try extractArchive(at: item, into: stagingURL)
+                installed.append(try finalizeExtractedEngine(from: stagingURL))
+            }
+        }
+        return installed
+    }
+
+    private func finalizeExtractedEngine(
+        from stagingURL: URL
+    ) throws -> (manifest: EngineManifest, rootURL: URL) {
+        let fm = FileManager.default
         let extractedRootURL = try locateExtractedEngineRoot(in: stagingURL)
         let manifestURL = extractedRootURL.appendingPathComponent("manifest.json", isDirectory: false)
         let manifestData = try Data(contentsOf: manifestURL)
@@ -157,7 +216,7 @@ public struct EngineCatalogDownloader: Sendable {
         }
         guard manifest.provenance.fossOnlyVerified else {
             throw NotOverError.configurationInvalid(
-                reason: "Downloaded engine '\(manifest.engineId)' failed FOSS provenance check."
+                reason: "Engine '\(manifest.engineId)' failed FOSS provenance check."
             )
         }
 

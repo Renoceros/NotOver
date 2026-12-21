@@ -1052,4 +1052,42 @@ struct NotOverCoreTests {
             #expect(matchedInDownloads?.installerFileName == "setup_factorio_space_age.exe")
         }
     }
+
+    @Test("EngineCatalogDownloader installs bundled .tar.gz engine on first launch and skips when already present")
+    func installBundledEnginesIfNeeded() async throws {
+        try await withTemporaryAppPaths { paths, sandboxURL in
+            let fm = FileManager.default
+            let bundledDir = sandboxURL.appendingPathComponent("BundledEngines", isDirectory: true)
+            let stagingRoot = sandboxURL.appendingPathComponent("EngineStage", isDirectory: true)
+            let engineDir = stagingRoot.appendingPathComponent("wine-test-r1", isDirectory: true)
+            try fm.createDirectory(at: bundledDir, withIntermediateDirectories: true)
+            try fm.createDirectory(at: engineDir.appendingPathComponent("wine/bin", isDirectory: true), withIntermediateDirectories: true)
+
+            let manifest = makeTestEngineManifest()
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let manifestData = try encoder.encode(manifest)
+            try manifestData.write(to: engineDir.appendingPathComponent("manifest.json"))
+
+            let archiveURL = bundledDir.appendingPathComponent("wine-test-r1.tar.gz")
+            let tar = Process()
+            tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+            tar.arguments = ["-czf", archiveURL.path, "-C", stagingRoot.path, "wine-test-r1"]
+            try tar.run()
+            tar.waitUntilExit()
+            #expect(tar.terminationStatus == 0)
+
+            let downloader = EngineCatalogDownloader(paths: paths)
+            let installed = try await downloader.installBundledEnginesIfNeeded(from: bundledDir)
+            #expect(installed.count == 1)
+            #expect(installed.first?.manifest.engineId == manifest.engineId)
+
+            let discovered = try await EngineRegistryActor(paths: paths).discoverEngines()
+            #expect(discovered.count == 1)
+
+            // Subsequent call with existing engine should return existing without re-extracting
+            let second = try await downloader.installBundledEnginesIfNeeded(from: bundledDir)
+            #expect(second.count == 1)
+        }
+    }
 }

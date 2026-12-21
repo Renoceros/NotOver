@@ -79,7 +79,22 @@ public final class AppStore {
     public func reloadAll() async {
         do {
             try paths.ensureDirectoriesExist()
-            let discovered = try await engineRegistry.discoverEngines()
+            var discovered = try await engineRegistry.discoverEngines()
+            if discovered.isEmpty,
+               let bundledEnginesURL = Bundle.main.resourceURL?
+                .appendingPathComponent("Engines", isDirectory: true),
+               FileManager.default.fileExists(atPath: bundledEnginesURL.path) {
+                statusMessage = "[ENGINE] Installing bundled Wine engine..."
+                let appPaths = self.paths
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try await EngineCatalogDownloader(paths: appPaths)
+                        .installBundledEnginesIfNeeded(from: bundledEnginesURL)
+                }.value
+                discovered = try await engineRegistry.discoverEngines()
+                if !discovered.isEmpty {
+                    statusMessage = "[ENGINE] Installed bundled engine '\(discovered[0].manifest.engineId)'"
+                }
+            }
             self.engines = discovered.map { DiscoveredEngineItem(manifest: $0.manifest, rootURL: $0.rootURL) }
             self.bottles = try bottleService.listBottles()
             self.games = try await gameStore.listGames()
