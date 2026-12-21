@@ -49,6 +49,8 @@ struct NotOverCLIEntry {
             try await runLaunch(args: rest, paths: paths)
         case "export-app":
             try await runExportApp(args: rest, paths: paths)
+        case "export-recipe":
+            try await runExportRecipe(args: rest, paths: paths)
         case "steam":
             try await runSteam(args: rest, paths: paths)
         default:
@@ -79,6 +81,7 @@ struct NotOverCLIEntry {
           notover install <path-to-installer> [--bottle <uuid> | --name <bottle-name> --engine <id> --win win10|win11|win7] [--title <title>] [--rung <0..5>] [--steam-appid <id>] [--innoextract] [--auto-add] [--trace] [-- <installer-args>...]
           notover run <game-uuid-or-title> [--metal-hud] [--backend <id>] [--icd <id>] [--trace] [--timeout <sec>] [--record-benchmark] [-- <exe-args>...]
           notover export-app <game-uuid-or-title> [--out <dir>]
+          notover export-recipe <game-uuid-or-title> --out <file.notover> [--include-installer] [--installer <path>] [--icon <png>] [--child-hints <a,b>] [--notes <text>]
           notover steam list
           notover steam install <appid> [--qr | --user <username>] [--title <title>] [--rung <0..5>]
           notover steam register-compat-tool
@@ -406,6 +409,97 @@ struct NotOverCLIEntry {
             destinationDirectoryURL: destDir
         )
         print("[EXPORTED] \(exportedURL.path)")
+    }
+
+    // MARK: - Export Recipe (.notover)
+
+    private static func runExportRecipe(args: [String], paths: AppPaths) async throws {
+        guard let query = args.first(where: { !$0.hasPrefix("--") }),
+              let outPath = flagValue("--out", in: args),
+              !outPath.isEmpty else {
+            throw NotOverError.configurationInvalid(
+                reason: "Usage: notover export-recipe <game-uuid-or-title> --out <file.notover> [--include-installer] [--installer <path>] [--icon <png>] [--child-hints <a,b>] [--notes <text>]"
+            )
+        }
+
+        let games = try await GameCatalogStore(paths: paths).listGames()
+        let matched: GameProfile
+        if let uuid = UUID(uuidString: query), let exact = games.first(where: { $0.gameId == uuid }) {
+            matched = exact
+        } else if let byTitle = games.first(where: { $0.title.localizedCaseInsensitiveContains(query) }) {
+            matched = byTitle
+        } else {
+            throw NotOverError.configurationInvalid(reason: "No registered game matching '\(query)'")
+        }
+
+        let bottle = try BottleCloneService(paths: paths).loadBottle(id: matched.bottleId).config
+        let recipeService = NotOverRecipeService(paths: paths)
+        let includeInstaller = args.contains("--include-installer")
+        let explicitInstaller = flagValue("--installer", in: args)
+        let childHints = flagValue("--child-hints", in: args)?
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let notes = flagValue("--notes", in: args)
+
+        var payloadURLs: [URL] = []
+        var installerFileName: String?
+        var installerArgs: [String]?
+        var preferInnoextract: Bool?
+        var kind: RecipeAcquisitionKind = .externalExecutable
+
+        if let explicitInstaller {
+            let url = URL(fileURLWithPath: explicitInstaller).standardizedFileURL
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                throw NotOverError.fileNotFound(path: url.path)
+            }
+            kind = .installerRequired
+            installerFileName = url.lastPathComponent
+            if includeInstaller {
+                payloadURLs = NotOverRecipeService.installerCompanionFiles(for: url)
+            }
+        } else if includeInstaller,
+                  let discovered = recipeService.discoverInstallerSource(for: bottle, gameTitle: matched.title) {
+            let url = URL(fileURLWithPath: discovered.installerPath).standardizedFileURL
+            kind = .installerRequired
+            installerFileName = discovered.installerFileName
+            installerArgs = (discovered.installerArguments?.isEmpty == false) ? discovered.installerArguments : nil
+            preferInnoextract = discovered.usedInnoextract
+            payloadURLs = NotOverRecipeService.installerCompanionFiles(for: url)
+        } else if let appId = matched.steamIntegration.steamAppId, appId > 0 {
+            kind = .steamDepot
+        }
+
+        var iconData: Data?
+        if let iconPath = flagValue("--icon", in: args) {
+            iconData = try Data(contentsOf: URL(fileURLWithPath: iconPath))
+        } else {
+            let siblingIcon = URL(fileURLWithPath: matched.executablePath)
+                .deletingLastPathComponent()
+                .appendingPathComponent(NotOverRecipeService.iconFileName, isDirectory: false)
+            iconData = try? Data(contentsOf: siblingIcon)
+        }
+
+        let recipe = recipeService.synthesizeRecipe(
+            from: matched,
+            bottle: bottle,
+            acquisitionKind: kind,
+            installerFileName: installerFileName,
+            installerArguments: installerArgs,
+            preferInnoextract: preferInnoextract,
+            supervisedChildProcessHints: childHints,
+            notes: notes,
+            includeIcon: iconData != nil
+        )
+
+        let outURL = URL(fileURLWithPath: outPath).standardizedFileURL
+        try recipeService.exportNotOverArchive(
+            recipe: recipe,
+            iconPNGData: iconData,
+            payloadSourceURLs: payloadURLs,
+            to: outURL
+        )
+        print("[EXPORTED] \(outURL.path)")
     }
 
     // MARK: - Game
