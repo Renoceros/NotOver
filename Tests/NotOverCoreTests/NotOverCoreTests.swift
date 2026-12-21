@@ -907,4 +907,102 @@ struct NotOverCoreTests {
             #expect(Set(helpers) == Set(["unins000.exe", "UnityCrashHandler64.exe", "scriptinterpreter.exe"]))
         }
     }
+
+    @Test("NotOverRecipeService exports .notover archives, detects sidecar recipes, and blocks unsafe zip paths")
+    func notOverRecipeExportImportAndSidecar() async throws {
+        try await withTemporaryAppPaths { paths, tempRoot in
+            let fm = FileManager.default
+            let service = NotOverRecipeService(paths: paths)
+
+            let bottleDir = tempRoot.appendingPathComponent("prefix/drive_c/Games/Factorio", isDirectory: true)
+            try fm.createDirectory(at: bottleDir, withIntermediateDirectories: true)
+            let exeURL = bottleDir.appendingPathComponent("factorio.exe")
+            try Data("MZ".utf8).write(to: exeURL)
+
+            let bottle = BottleConfig(
+                displayName: "Factorio Bottle",
+                engineId: "wine-11.21-osx64-r1",
+                windowsVersion: .win10,
+                syncPrimitive: .msync,
+                displayConfig: BottleDisplayConfig(retinaMode: true, dpi: 192),
+                installedVerbs: ["vcrun2022_x64"]
+            )
+            let game = GameProfile(
+                title: "Factorio Space Age",
+                bottleId: bottle.bottleId,
+                executablePath: exeURL.path,
+                workingDirectory: bottleDir.path,
+                launchArguments: ["--force-opengl"],
+                ladderRung: 2,
+                peMetadata: PEMetadata(
+                    machine: .x86_64,
+                    is64Bit: true,
+                    subsystem: .windowsGui,
+                    sectionAlignmentBytes: 4096,
+                    importedGraphicsApis: [.opengl],
+                    detectedRuntimeTags: [.customNative]
+                ),
+                graphicsRoute: GraphicsRoute(backend: .gdiSoftware, vulkanIcd: .none)
+            )
+
+            let recipe = service.synthesizeRecipe(
+                from: game,
+                bottle: bottle,
+                acquisitionKind: .bundledFiles,
+                supervisedChildProcessHints: ["helper.exe"],
+                notes: "Uses OpenGL backend."
+            )
+            #expect(recipe.acquisition.postInstallExecutableRelativePath == "Games/Factorio/factorio.exe")
+            #expect(recipe.bottleTemplate.displayConfig.dpi == 192)
+            #expect(recipe.launchConfig.launchArguments == ["--force-opengl"])
+
+            // 1. Export full .notover archive (renamed zip) + inspect + extract
+            let archiveURL = tempRoot.appendingPathComponent("Factorio.notover")
+            let sampleIconData = Data([0x89, 0x50, 0x4E, 0x47])
+            try service.exportNotOverArchive(
+                recipe: recipe,
+                iconPNGData: sampleIconData,
+                payloadSourceURL: bottleDir,
+                to: archiveURL
+            )
+            #expect(fm.fileExists(atPath: archiveURL.path))
+
+            let inspected = try service.inspectImportedFile(at: archiveURL)
+            #expect(inspected.isArchive == true)
+            #expect(inspected.recipe.title == "Factorio Space Age")
+            #expect(inspected.extractedIconData == sampleIconData)
+            #expect(inspected.hasBundledPayload == true)
+            #expect(inspected.payloadEntries.contains("payload/factorio.exe"))
+
+            let extractDest = tempRoot.appendingPathComponent("extracted_game", isDirectory: true)
+            try service.extractPayload(from: archiveURL, into: extractDest)
+            #expect(fm.fileExists(atPath: extractDest.appendingPathComponent("factorio.exe").path))
+
+            // 2. Sidecar JSON detection next to .exe
+            let sidecarURL = service.sidecarURL(nextTo: exeURL)
+            try service.exportRecipeJSON(recipe, to: sidecarURL)
+            let detected = service.detectSidecarRecipe(near: exeURL)
+            #expect(detected?.title == "Factorio Space Age")
+            #expect(detected?.launchConfig.launchArguments == ["--force-opengl"])
+
+            // 3. Reject zip containing Zip-Slip traversal entry
+            let evilStaging = tempRoot.appendingPathComponent("evil_zip_stage", isDirectory: true)
+            try fm.createDirectory(at: evilStaging, withIntermediateDirectories: true)
+            try service.exportRecipeJSON(recipe, to: evilStaging.appendingPathComponent("notover-recipe.json"))
+            let evilArchive = tempRoot.appendingPathComponent("evil.notover")
+            let pythonZip = Process()
+            pythonZip.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            pythonZip.arguments = [
+                "-c",
+                "import zipfile, sys; z = zipfile.ZipFile(sys.argv[1], 'w'); z.writestr('notover-recipe.json', open(sys.argv[2]).read()); z.writestr('payload/../escape.txt', 'x'); z.close()",
+                evilArchive.path,
+                evilStaging.appendingPathComponent("notover-recipe.json").path
+            ]
+            try pythonZip.run()
+            pythonZip.waitUntilExit()
+            #expect(throws: NotOverError.self) {
+                _ = try service.inspectImportedFile(at: evilArchive)
+            }
+        }
+    }
 }
