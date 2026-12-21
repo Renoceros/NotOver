@@ -41,6 +41,9 @@
     "workingDirectory": {
       "type": "string"
     },
+    "customIconPath": {
+      "type": "string"
+    },
     "launchArguments": {
       "type": "array",
       "items": { "type": "string" },

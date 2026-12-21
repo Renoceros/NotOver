@@ -181,6 +181,7 @@ public struct GameProfile: Codable, Sendable, Equatable, Identifiable {
     public var bottleId: UUID
     public var executablePath: String
     public var workingDirectory: String?
+    public var customIconPath: String?
     public var launchArguments: [String]?
     public var ladderRung: Int
     public var peMetadata: PEMetadata
@@ -198,6 +199,7 @@ public struct GameProfile: Codable, Sendable, Equatable, Identifiable {
         bottleId: UUID,
         executablePath: String,
         workingDirectory: String? = nil,
+        customIconPath: String? = nil,
         launchArguments: [String]? = [],
         ladderRung: Int = 1,
         peMetadata: PEMetadata,
@@ -212,6 +214,7 @@ public struct GameProfile: Codable, Sendable, Equatable, Identifiable {
         self.bottleId = bottleId
         self.executablePath = executablePath
         self.workingDirectory = workingDirectory
+        self.customIconPath = customIconPath
         self.launchArguments = launchArguments
         self.ladderRung = ladderRung
         self.peMetadata = peMetadata

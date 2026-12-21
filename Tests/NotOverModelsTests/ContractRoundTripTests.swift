@@ -133,9 +133,48 @@ struct ContractRoundTripTests {
         let rawGameObject = try #require(JSONSerialization.jsonObject(with: gameData) as? [String: Any])
         let allowedKeys: Set<String> = [
             "schemaVersion", "gameId", "title", "bottleId", "executablePath",
-            "workingDirectory", "launchArguments", "ladderRung", "peMetadata",
+            "workingDirectory", "customIconPath", "launchArguments", "ladderRung", "peMetadata",
             "graphicsRoute", "steamIntegration", "environmentOverrides", "latestBenchmark"
         ]
         #expect(Set(rawGameObject.keys).isSubset(of: allowedKeys))
+    }
+
+    @Test("NotOverRecipe encodes and decodes across all acquisition modes")
+    func notOverRecipeRoundTrip() throws {
+        let recipe = NotOverRecipe(
+            title: "HoYoPlay",
+            ladderRung: 1,
+            acquisition: RecipeAcquisitionSpec(
+                kind: .installerRequired,
+                relativeExecutablePath: "launcher.exe",
+                relativeWorkingDirectory: ".",
+                postInstallExecutableRelativePath: "Program Files/HoYoPlay/launcher.exe",
+                installerFileName: "HoYoPlay_install_ua.exe",
+                installerArguments: ["/S"],
+                preferInnoextract: false,
+                downloadHintUrl: "https://hoyoplay.hoyoverse.com"
+            ),
+            bottleTemplate: RecipeBottleTemplate(
+                windowsVersion: .win10,
+                syncPrimitive: .msync,
+                shaderVaultEnabled: true,
+                preferredEngineId: "wine-11.21-osx64-r1",
+                displayConfig: BottleDisplayConfig(retinaMode: true, dpi: 192),
+                requiredVerbs: ["vcrun2022_x64"]
+            ),
+            launchConfig: RecipeLaunchConfig(
+                graphicsRoute: GraphicsRoute(backend: .dxmtD3d11, vulkanIcd: .none),
+                launchArguments: ["--in-process-gpu", "--no-sandbox"],
+                runtimeTags: [.chromiumEmbedded, .customNative],
+                importedGraphicsApis: [.d3d11, .dxgi],
+                supervisedChildProcessHints: ["HYP.exe", "HYSafeMode.exe"]
+            ),
+            iconFileName: "icon.png",
+            notes: "Run installer, then select launcher.exe."
+        )
+
+        let data = try JSONEncoder().encode(recipe)
+        let decoded = try JSONDecoder().decode(NotOverRecipe.self, from: data)
+        #expect(decoded == recipe)
     }
 }

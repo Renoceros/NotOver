@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://notover.dev/schemas/notover-recipe.schema.json",
+  "title": "NotOverShareableRecipe",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "recipeId",
+    "title",
+    "createdAtUtc",
+    "ladderRung",
+    "acquisition",
+    "bottleTemplate",
+    "launchConfig"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "1.0.0" },
+    "recipeId": { "type": "string", "format": "uuid" },
+    "title": { "type": "string", "minLength": 1 },
+    "createdAtUtc": { "type": "string", "format": "date-time" },
+    "ladderRung": { "type": "integer", "minimum": 0, "maximum": 5 },
+    "notes": { "type": "string" },
+    "iconFileName": { "type": "string" },
+    "acquisition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["bundled_files", "installer_required", "steam_depot", "external_executable"]
+        },
+        "relativeExecutablePath": { "type": "string" },
+        "relativeWorkingDirectory": { "type": "string" },
+        "postInstallExecutableRelativePath": { "type": "string" },
+        "installerFileName": { "type": "string" },
+        "installerArguments": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "preferInnoextract": { "type": "boolean" },
+        "steamAppId": { "type": "integer", "minimum": 1 },
+        "downloadHintUrl": { "type": "string" }
+      }
+    },
+    "bottleTemplate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["windowsVersion", "syncPrimitive", "shaderVaultEnabled", "displayConfig", "requiredVerbs"],
+      "properties": {
+        "windowsVersion": { "type": "string", "enum": ["win11", "win10", "win7"] },
+        "syncPrimitive": { "type": "string", "enum": ["msync", "esync", "server"] },
+        "shaderVaultEnabled": { "type": "boolean" },
+        "preferredEngineId": { "type": "string" },
+        "displayConfig": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["retinaMode", "dpi", "virtualDesktop"],
+          "properties": {
+            "retinaMode": { "type": "boolean" },
+            "dpi": { "type": "integer", "minimum": 96, "maximum": 384 },
+            "virtualDesktop": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["enabled"],
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "width": { "type": "integer", "minimum": 640 },
+                "height": { "type": "integer", "minimum": 480 }
+              }
+            }
+          }
+        },
+        "requiredVerbs": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "environmentOverrides": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+    "launchConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["graphicsRoute", "launchArguments", "runtimeTags", "importedGraphicsApis"],
+      "properties": {
+        "graphicsRoute": { "type": "object" },
+        "launchArguments": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "runtimeTags": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "importedGraphicsApis": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "environmentOverrides": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "supervisedChildProcessHints": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}
