@@ -338,6 +338,30 @@ struct PEBinaryInspectorTests {
         #expect(meta.importedGraphicsApis.contains(.d3d11))
         #expect(meta.importedGraphicsApis.contains(.dxgi))
     }
+
+    @Test("Detects nested CEF/Chromium runtimes and synthesizes dynamic D3D11/DXGI graphics APIs")
+    func chromiumEmbeddedDetection() throws {
+        let inspector = PEBinaryInspector()
+        let stubLauncher = SyntheticPEBuilder.build(
+            machine: 0x8664,
+            optionalMagic: 0x020B,
+            subsystem: 2,
+            sectionAlignment: 4096,
+            standardImports: ["KERNEL32.dll", "USER32.dll", "Qt5Gui.dll"]
+        )
+        let meta = try inspector.inspect(
+            data: stubLauncher,
+            companionFileNames: [
+                "1.20.1.392/HYP.exe",
+                "1.20.1.392/libcef.dll",
+                "1.20.1.392/libEGL.dll",
+                "1.20.1.392/libGLESv2.dll"
+            ]
+        )
+        #expect(meta.detectedRuntimeTags.contains(.chromiumEmbedded))
+        #expect(meta.importedGraphicsApis.contains(.d3d11))
+        #expect(meta.importedGraphicsApis.contains(.dxgi))
+    }
 }
 
 // MARK: - Deterministic Synthetic PE32 / PE32+ Binary Builder

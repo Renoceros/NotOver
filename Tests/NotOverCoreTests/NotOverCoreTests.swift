@@ -538,6 +538,30 @@ struct NotOverCoreTests {
                 engineRootURL: engineRootURL
             )
             #expect(allowedPlan.gameId == anticheatGame.gameId)
+
+            // Verify Chromium/CEF apps on DXMT receive --in-process-gpu and --no-sandbox without duplicates
+            var cefGame = dxmtGame
+            cefGame.peMetadata.detectedRuntimeTags = [.chromiumEmbedded, .customNative]
+            cefGame.launchArguments = ["--lang=en-us"]
+            let cefPlan = try synthesizer.synthesizeLaunchPlan(
+                game: cefGame,
+                bottle: bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRootURL
+            )
+            #expect(cefPlan.arguments == ["--lang=en-us", "--in-process-gpu", "--no-sandbox"])
+
+            var manualDisableGpuCef = cefGame
+            manualDisableGpuCef.launchArguments = ["--disable-gpu", "--no-sandbox"]
+            let manualCefPlan = try synthesizer.synthesizeLaunchPlan(
+                game: manualDisableGpuCef,
+                bottle: bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRootURL
+            )
+            #expect(manualCefPlan.arguments == ["--disable-gpu", "--no-sandbox"])
         }
     }
 

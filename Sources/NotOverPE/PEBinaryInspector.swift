@@ -603,6 +603,20 @@ public struct PEBinaryInspector: Sendable {
             matchedEngineTag = true
         }
 
+        let chromiumMarkers: Set<String> = [
+            "libcef.dll",
+            "chrome_elf.dll",
+            "qt5webenginecore.dll",
+            "qt6webenginecore.dll",
+            "webview2loader.dll",
+            "msedgewebview2.exe"
+        ]
+        let hasChromiumMarker = !combinedTokenFiles.isDisjoint(with: chromiumMarkers)
+            || (combinedTokenFiles.contains("libegl.dll") && combinedTokenFiles.contains("libglesv2.dll"))
+        if hasChromiumMarker {
+            tagSet.insert(.chromiumEmbedded)
+        }
+
         if !matchedEngineTag {
             tagSet.insert(.customNative)
         }
@@ -649,6 +663,7 @@ public struct PEBinaryInspector: Sendable {
             .unityIl2cpp,
             .unrealEngine,
             .gamemaker,
+            .chromiumEmbedded,
             .customNative,
             .steamworks64,
             .steamworks32,
@@ -660,9 +675,12 @@ public struct PEBinaryInspector: Sendable {
         ]
         let detectedRuntimeTags = orderedTagCandidates.filter { tagSet.contains($0) }
 
-        // Windows UnityPlayer.dll dynamically loads Direct3D 11 (d3d11.dll + dxgi.dll) at runtime
-        // as its default renderer even when only opengl32.dll appears in static .idata imports.
-        if tagSet.contains(.unityIl2cpp) || tagSet.contains(.unityMono) {
+        // Windows UnityPlayer.dll and Chromium/CEF ANGLE dynamically load Direct3D 11 (d3d11.dll + dxgi.dll)
+        // at runtime even when the launcher executable only statically imports GDI or OpenGL.
+        let usesDynamicD3D11 = tagSet.contains(.unityIl2cpp)
+            || tagSet.contains(.unityMono)
+            || (tagSet.contains(.chromiumEmbedded) && !graphicsSet.contains(.vulkan) && !graphicsSet.contains(.d3d12))
+        if usesDynamicD3D11 {
             graphicsSet.insert(.d3d11)
             graphicsSet.insert(.dxgi)
             importedGraphicsApis = orderedGraphicsCandidates.filter { graphicsSet.contains($0) }

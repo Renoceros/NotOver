@@ -89,6 +89,7 @@
               "unity_il2cpp",
               "unreal_engine",
               "gamemaker",
+              "chromium_embedded",
               "custom_native",
               "xinput",
               "dinput8",

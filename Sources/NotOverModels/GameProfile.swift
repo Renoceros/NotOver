@@ -32,6 +32,7 @@ public enum RuntimeTag: String, Codable, Sendable, CaseIterable, Equatable {
     case unityIl2cpp = "unity_il2cpp"
     case unrealEngine = "unreal_engine"
     case gamemaker
+    case chromiumEmbedded = "chromium_embedded"
     case customNative = "custom_native"
     case xinput
     case dinput8

@@ -1,6 +1,27 @@
+--- a/dlls/winemac.drv/macdrv.h
++++ b/dlls/winemac.drv/macdrv.h
+@@ -233,6 +233,7 @@
+     HWND                hwnd;                   /* hwnd that this private data belongs to */
+     WineWindow         *cocoa_window;
+     WineContentView    *client_view;
++    WineContentView    *dxmt_child_view;
+     struct window_rects rects;                  /* window rects in monitor DPI, relative to parent client area */
+     HANDLE              drag_event;             /* event to signal that Cocoa-driven window dragging has ended */
+     unsigned int        on_screen : 1;          /* is window ordered in? (minimized or not) */
+@@ -257,6 +258,10 @@
+ extern void release_win_data(struct macdrv_win_data *data);
+ extern void init_win_context(void);
+ extern WineWindow *macdrv_get_cocoa_window(HWND hwnd, bool require_on_screen);
++extern WineContentView *macdrv_window_get_content_view(WineWindow *window);
++extern WineContentView *macdrv_create_dxmt_child_view(WineWindow *window, CGRect rect);
++extern void macdrv_dxmt_update_child_view(WineContentView *view, WineWindow *window, CGRect rect, bool hidden);
++extern WineContentView *dxmt_ensure_child_view(HWND hwnd);
+ extern RGNDATA *get_region_data(HRGN hrgn, HDC hdc_lptodp);
+ extern void activate_on_following_focus(void);
+ 
 --- a/dlls/winemac.drv/cocoa_window.m
 +++ b/dlls/winemac.drv/cocoa_window.m
-@@ -3607,6 +3607,16 @@
+@@ -3607,6 +3607,75 @@
  }
  }
  
@@ -14,9 +35,254 @@
 +    return view;
 +}
 +
++WineContentView *macdrv_create_dxmt_child_view(WineWindow *window, CGRect rect)
++{
++    __block WineContentView *view = nil;
++    if (!window) return nil;
++    OnMainThread(^{
++        WineContentView *contentView = (WineContentView *)[window contentView];
++        NSRect frame;
++        if (!contentView) return;
++        frame = (rect.size.width > 0 && rect.size.height > 0)
++            ? NSRectFromCGRect(cgrect_mac_from_win(rect))
++            : [contentView bounds];
++        view = [[WineContentView alloc] initWithFrame:frame];
++        [view setAutoresizesSubviews:YES];
++        [contentView addSubview:view positioned:NSWindowAbove relativeTo:nil];
++        [view setHidden:NO];
++        [(WineWindow *)contentView.window updateForGLSubviews];
++    });
++    return view;
++}
++
++void macdrv_dxmt_update_child_view(WineContentView *view, WineWindow *window, CGRect rect, bool hidden)
++{
++    if (!view) return;
++    [view retain];
++    if (window) [window retain];
++    OnMainThreadAsync(^{
++        WineContentView *contentView = window ? (WineContentView *)[window contentView] : nil;
++        if (contentView && [view superview] != contentView)
++        {
++            WineWindow *oldWindow = (WineWindow *)[view window];
++            [contentView addSubview:view positioned:NSWindowAbove relativeTo:nil];
++            if (oldWindow && oldWindow != window)
++                [oldWindow updateForGLSubviews];
++        }
++        else if (!contentView && [view superview])
++        {
++            WineWindow *oldWindow = (WineWindow *)[view window];
++            [view removeFromSuperview];
++            if (oldWindow)
++                [oldWindow updateForGLSubviews];
++        }
++        if (rect.size.width > 0 && rect.size.height > 0)
++        {
++            NSRect newFrame = NSRectFromCGRect(cgrect_mac_from_win(rect));
++            if (!NSEqualRects([view frame], newFrame))
++            {
++                [view setFrame:newFrame];
++                [view setNeedsDisplay:YES];
++                [view wine_setBackingSize:(int[2]){ 0 }];
++            }
++        }
++        [view setHidden:hidden];
++        if (contentView)
++            [(WineWindow *)contentView.window updateForGLSubviews];
++        if (window) [window release];
++        [view release];
++    });
++}
++
  WineMetalView *macdrv_view_create_metal_view(WineContentView *view, id<MTLDevice> device)
  {
      __block WineMetalView *metalView;
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -35,5 +35,155 @@
+ static CFMutableDictionaryRef win_datas;
+ 
+ static unsigned int activate_on_focus_time;
++static LONG dxmt_child_view_count;
++
++struct dxmt_child_sync_item
++{
++    HWND hwnd;
++    WineContentView *view;
++};
++
++struct dxmt_child_collect_ctx
++{
++    struct dxmt_child_sync_item *items;
++    size_t count;
++    size_t cap;
++};
++
++static void collect_dxmt_child_cb(const void *key, const void *value, void *ctx_ptr)
++{
++    const struct macdrv_win_data *data = value;
++    struct dxmt_child_collect_ctx *ctx = ctx_ptr;
++    if (!data->dxmt_child_view) return;
++    if (ctx->count >= ctx->cap)
++    {
++        size_t next_cap = ctx->cap ? ctx->cap * 2 : 16;
++        struct dxmt_child_sync_item *next = realloc(ctx->items, next_cap * sizeof(*next));
++        if (!next) return;
++        ctx->items = next;
++        ctx->cap = next_cap;
++    }
++    ctx->items[ctx->count].hwnd = (HWND)key;
++    ctx->items[ctx->count].view = data->dxmt_child_view;
++    ctx->count++;
++}
++
++static void sync_single_dxmt_child_view(HWND hwnd, WineContentView *view)
++{
++    HWND root = NtUserGetAncestor(hwnd, GA_ROOT);
++    WineWindow *root_win = NULL;
++    RECT wr = {0}, root_vis = {0};
++    UINT dpi = NtUserGetWinMonitorDpi(hwnd, MDT_RAW_DPI);
++    BOOL visible = NtUserIsWindowVisible(hwnd);
++    BOOL have_rect = NtUserGetWindowRect(hwnd, &wr, dpi);
++
++    if (!view) return;
++    if (root && root != hwnd)
++    {
++        struct macdrv_win_data *root_data = get_win_data(root);
++        if (root_data)
++        {
++            root_win = root_data->cocoa_window;
++            root_vis = root_data->rects.visible;
++            release_win_data(root_data);
++        }
++    }
++    if (have_rect && root_win)
++    {
++        wr.left -= root_vis.left;
++        wr.top -= root_vis.top;
++        wr.right -= root_vis.left;
++        wr.bottom -= root_vis.top;
++    }
++    else
++    {
++        SetRectEmpty(&wr);
++        visible = FALSE;
++    }
++    macdrv_dxmt_update_child_view(view, root_win, cgrect_from_rect(wr), !visible);
++}
++
++static void sync_dxmt_child_views(void)
++{
++    struct dxmt_child_collect_ctx ctx = {0};
++    size_t i;
++
++    pthread_mutex_lock(&win_data_mutex);
++    if (win_datas && __atomic_load_n(&dxmt_child_view_count, __ATOMIC_ACQUIRE) > 0)
++        CFDictionaryApplyFunction(win_datas, collect_dxmt_child_cb, &ctx);
++    pthread_mutex_unlock(&win_data_mutex);
++
++    for (i = 0; i < ctx.count; i++)
++        sync_single_dxmt_child_view(ctx.items[i].hwnd, ctx.items[i].view);
++    free(ctx.items);
++}
++
++WineContentView *dxmt_ensure_child_view(HWND hwnd)
++{
++    struct macdrv_win_data *data = get_win_data(hwnd);
++    WineContentView *view;
++    if (!data) return NULL;
++    if (data->cocoa_window || data->client_view)
++    {
++        view = data->client_view;
++        release_win_data(data);
++        return view;
++    }
++    view = data->dxmt_child_view;
++    release_win_data(data);
++
++    if (!view)
++    {
++        HWND root = NtUserGetAncestor(hwnd, GA_ROOT);
++        WineWindow *root_win = NULL;
++        RECT wr = {0}, root_vis = {0};
++        UINT dpi = NtUserGetWinMonitorDpi(hwnd, MDT_RAW_DPI);
++        BOOL have_rect = NtUserGetWindowRect(hwnd, &wr, dpi);
++
++        if (root && root != hwnd)
++        {
++            struct macdrv_win_data *root_data = get_win_data(root);
++            if (root_data)
++            {
++                root_win = root_data->cocoa_window;
++                root_vis = root_data->rects.visible;
++                release_win_data(root_data);
++            }
++        }
++        if (!root_win) return NULL;
++
++        if (have_rect)
++        {
++            wr.left -= root_vis.left;
++            wr.top -= root_vis.top;
++            wr.right -= root_vis.left;
++            wr.bottom -= root_vis.top;
++        }
++        view = macdrv_create_dxmt_child_view(root_win, cgrect_from_rect(wr));
++        if (!view) return NULL;
++
++        data = get_win_data(hwnd);
++        if (!data)
++        {
++            macdrv_dispose_view(view);
++            return NULL;
++        }
++        if (!data->dxmt_child_view)
++        {
++            data->dxmt_child_view = view;
++            __atomic_fetch_add(&dxmt_child_view_count, 1, __ATOMIC_RELEASE);
++        }
++        else
++        {
++            macdrv_dispose_view(view);
++            view = data->dxmt_child_view;
++        }
++        release_win_data(data);
++    }
++
++    sync_single_dxmt_child_view(hwnd, view);
++    return view;
++}
++
+ 
+ /* per-monitor DPI aware NtUserSetWindowPos call */
+@@ -1266,6 +1381,13 @@
+     if (data->drag_event) NtSetEvent(data->drag_event, NULL);
+ 
+     destroy_cocoa_window(data);
++
++    if (data->dxmt_child_view)
++    {
++        macdrv_dispose_view(data->dxmt_child_view);
++        data->dxmt_child_view = NULL;
++        __atomic_fetch_sub(&dxmt_child_view_count, 1, __ATOMIC_RELEASE);
++    }
+ 
+     CFDictionaryRemoveValue(win_datas, hwnd);
+     release_win_data(data);
+@@ -1343,6 +1465,7 @@
+         create_cocoa_window(data);
+     }
+     release_win_data(data);
++    if (__atomic_load_n(&dxmt_child_view_count, __ATOMIC_ACQUIRE) > 0) sync_dxmt_child_views();
+ }
+ 
+ 
+@@ -1689,4 +1812,5 @@
+ 
+ done:
+     release_win_data(data);
++    if (__atomic_load_n(&dxmt_child_view_count, __ATOMIC_ACQUIRE) > 0) sync_dxmt_child_views();
+ }
 --- a/dlls/winemac.drv/macdrv_main.c
 +++ b/dlls/winemac.drv/macdrv_main.c
 @@ -26,6 +26,7 @@
@@ -27,17 +293,15 @@
  #include <Security/AuthSession.h>
  #include <IOKit/pwr_mgt/IOPMLib.h>
  
-@@ -594,6 +595,93 @@
+@@ -594,6 +595,104 @@
  }
  
  
 +/*
 + * NotOver FOSS DXMT Bridge (Wine 11.21 -> 3Shain/dxmt v0.80+):
 + * Exports _macdrv_functions, promotes winemac.so to RTLD_GLOBAL for dlsym(RTLD_DEFAULT),
-+ * and falls back to [cocoa_window contentView] when Wine 11 client_view is NULL.
++ * and supports both top-level contentViews and WS_CHILD Metal subviews.
 + */
-+extern WineContentView *macdrv_window_get_content_view(WineWindow *window);
-+
 +struct dxmt_macdrv_win_data
 +{
 +    HWND                    hwnd;
@@ -67,9 +331,22 @@
 +    WineContentView *view;
 +    struct dxmt_macdrv_win_data *wrap;
 +    if (!real) return NULL;
++
 +    view = real->client_view;
 +    if (!view && real->cocoa_window)
 +        view = macdrv_window_get_content_view(real->cocoa_window);
++
++    if (!view)
++    {
++        release_win_data(real);
++        if (!dxmt_ensure_child_view(hwnd))
++            return NULL;
++        real = get_win_data(hwnd);
++        if (!real)
++            return NULL;
++        view = real->client_view ? real->client_view : real->dxmt_child_view;
++    }
++
 +    if (!view)
 +    {
 +        release_win_data(real);

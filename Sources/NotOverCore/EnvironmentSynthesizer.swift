@@ -186,6 +186,16 @@ public struct EnvironmentSynthesizer: Sendable {
                     ? "gameoverlayrenderer,gameoverlayrenderer64="
                     : "\(existingOverrides);gameoverlayrenderer,gameoverlayrenderer64="
             }
+        } else if game.peMetadata.detectedRuntimeTags.contains(.chromiumEmbedded) {
+            // DXMT currently rejects cross-process D3D11 swapchains; keeping Chromium's GPU thread
+            // in-process allows ANGLE to render directly into the parent window's HWND on Metal.
+            if game.graphicsRoute.backend == .dxmtD3d11,
+               !Self.containsAnyArgument(["--in-process-gpu", "--disable-gpu"], in: resolvedArguments) {
+                resolvedArguments.append("--in-process-gpu")
+            }
+            if !Self.containsAnyArgument(["--no-sandbox"], in: resolvedArguments) {
+                resolvedArguments.append("--no-sandbox")
+            }
         }
 
         return LaunchPlan(
@@ -408,5 +418,13 @@ public struct EnvironmentSynthesizer: Sendable {
         }
 
         return prefixURL.appendingPathComponent(normalized).standardizedFileURL
+    }
+
+    private static func containsAnyArgument(_ candidates: [String], in arguments: [String]) -> Bool {
+        arguments.contains { arg in
+            candidates.contains { candidate in
+                arg.caseInsensitiveCompare(candidate) == .orderedSame
+            }
+        }
     }
 }

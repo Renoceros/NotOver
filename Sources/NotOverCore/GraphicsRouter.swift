@@ -98,6 +98,16 @@ public struct GraphicsRouter: Sendable {
             )
         }
 
+        if metadata.detectedRuntimeTags.contains(.chromiumEmbedded), translators.dxmt != nil {
+            return GraphicsRoute(
+                selectionMode: .autoFromPe,
+                backend: .dxmtD3d11,
+                vulkanIcd: .none,
+                metalHudEnabled: metalHudEnabled,
+                metalFxSpatialScale: metalFxSpatialScale
+            )
+        }
+
         return GraphicsRoute(
             selectionMode: .autoFromPe,
             backend: .gdiSoftware,
