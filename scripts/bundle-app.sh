@@ -38,9 +38,20 @@ cp "$BIN_DIR/NotOverApp" "$MACOS_DIR/NotOverApp"
 cp "$BIN_DIR/notover" "$MACOS_DIR/notover"
 cp "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist" "$RESOURCES_DIR/entitlements.RuntimeHost.plist"
 cp "$REPO_ROOT/Sources/NotOverApp/Resources/NotOverLogo.png" "$RESOURCES_DIR/NotOverLogo.png"
+if [[ -f "$REPO_ROOT/Sources/NotOverApp/Resources/NotOverLogoDark.png" ]]; then
+  cp "$REPO_ROOT/Sources/NotOverApp/Resources/NotOverLogoDark.png" "$RESOURCES_DIR/NotOverLogoDark.png"
+fi
 
+ICON_BUNDLE="$REPO_ROOT/Sources/NotOverApp/Resources/AppIcon.icon"
 XCASSETS_DIR="$REPO_ROOT/Sources/NotOverApp/Resources/Assets.xcassets"
-if [[ -d "$XCASSETS_DIR" ]] && xcrun --find actool >/dev/null 2>&1; then
+if [[ -d "$ICON_BUNDLE" ]] && xcrun --find actool >/dev/null 2>&1; then
+  xcrun actool "$ICON_BUNDLE" \
+    --compile "$RESOURCES_DIR" \
+    --platform macosx \
+    --minimum-deployment-target 26.0 \
+    --app-icon AppIcon \
+    --output-partial-info-plist "$REPO_ROOT/build/assetcatalog_generated_info.plist" >/dev/null
+elif [[ -d "$XCASSETS_DIR" ]] && xcrun --find actool >/dev/null 2>&1; then
   xcrun actool "$XCASSETS_DIR" \
     --compile "$RESOURCES_DIR" \
     --platform macosx \

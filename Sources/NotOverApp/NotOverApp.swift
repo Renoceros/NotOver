@@ -12,7 +12,10 @@ struct NotOverApplication: App {
             RootWorkspaceView(store: store)
                 .frame(minWidth: 980, minHeight: 660)
                 .task {
-                    if let logoURL = Bundle.main.url(forResource: "NotOverLogo", withExtension: "png"),
+                    // Only inject a fallback Dock icon when run outside a packaged .app bundle
+                    // (e.g. `swift run`), so packaged builds preserve Assets.car dynamic themes.
+                    if Bundle.main.bundleURL.pathExtension != "app",
+                       let logoURL = Bundle.main.url(forResource: "NotOverLogo", withExtension: "png"),
                        let img = NSImage(contentsOf: logoURL) {
                         NSApplication.shared.applicationIconImage = img
                     }
@@ -205,14 +208,18 @@ struct StatusBannerStrip: View {
 }
 
 struct EmptyLibraryStateView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let hasEngine: Bool
     let onAddLocal: () -> Void
     let onRunInstaller: () -> Void
     let onInstallPicoPark: () -> Void
 
     var body: some View {
+        let logoName = (colorScheme == .dark && Bundle.main.url(forResource: "NotOverLogoDark", withExtension: "png") != nil)
+            ? "NotOverLogoDark"
+            : "NotOverLogo"
         VStack(spacing: 16) {
-            if let logoURL = Bundle.main.url(forResource: "NotOverLogo", withExtension: "png"),
+            if let logoURL = Bundle.main.url(forResource: logoName, withExtension: "png"),
                let nsImg = NSImage(contentsOf: logoURL) {
                 Image(nsImage: nsImg)
                     .resizable()
