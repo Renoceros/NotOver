@@ -60,6 +60,8 @@ struct RunInstallerSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(runOutcome == nil ? "Run Windows Installer (.exe / .msi)" : "Select Installed Game Executable")
                 .font(.title3.bold())
+                .lineLimit(1)
+                .truncationMode(.tail)
 
             if let outcome = runOutcome {
                 postInstallSelectionView(outcome: outcome)
@@ -67,8 +69,8 @@ struct RunInstallerSheet: View {
                 installerConfigurationView
             }
         }
-        .padding(20)
-        .frame(width: 620)
+        .padding(24)
+        .frame(width: 640)
         .onAppear {
             hasInnoextract = (GameInstallerService.findInnoextractExecutable() != nil)
             if let preselectedBottleId {
@@ -83,85 +85,142 @@ struct RunInstallerSheet: View {
     // MARK: - Step 1: Configure & Run Installer
 
     private var installerConfigurationView: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             Text("Run a Windows game installer (.exe or .msi) inside an isolated APFS bottle with Z:\\ quarantined. When setup completes, NotOver scans drive_c for newly installed game executables so you can add it to your library.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-            Form {
-                HStack {
-                    TextField("Installer Path (.exe or .msi)", text: $installerPath)
-                        .font(.body.monospaced())
-                        .onChange(of: installerPath) { _, newValue in
-                            refreshInstallerCapabilities(path: newValue)
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 12) {
+                GridRow {
+                    Text("Installer Path")
+                        .foregroundStyle(.secondary)
+                        .gridColumnAlignment(.trailing)
+                    HStack(spacing: 8) {
+                        TextField("", text: $installerPath, prompt: Text("/path/to/setup.exe or .msi"))
+                            .textFieldStyle(.roundedBorder)
+                            .font(.body.monospaced())
+                            .onChange(of: installerPath) { _, newValue in
+                                refreshInstallerCapabilities(path: newValue)
+                            }
+                        Button("Browse...") {
+                            chooseInstallerFile()
                         }
-                    Button("Browse...") {
-                        chooseInstallerFile()
+                        .fixedSize()
+                        .disabled(isRunningInstaller)
+                        .help("Choose a Windows setup .exe or .msi installer via Finder")
                     }
-                    .disabled(isRunningInstaller)
-                    .help("Choose a Windows setup .exe or .msi installer via Finder")
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 if detectedInnoSetup {
-                    HStack(spacing: 8) {
-                        Text("[INNO SETUP DETECTED]")
-                            .font(.caption.monospaced().bold())
-                            .foregroundStyle(.blue)
-                        Text(
-                            hasInnoextract
-                                ? "Use 'Extract Directly (FOSS)' for multi-part GOG / Inno packages or if Wine setup crashes."
-                                : "Install 'innoextract' (brew install innoextract) for direct extraction if Wine setup fails."
-                        )
-                        .font(.caption)
+                    GridRow {
+                        Color.clear
+                            .gridCellUnsizedAxes([.horizontal, .vertical])
+                        HStack(alignment: .top, spacing: 8) {
+                            Text("[INNO SETUP]")
+                                .font(.caption.monospaced().bold())
+                                .foregroundStyle(.blue)
+                                .fixedSize()
+                            Text(
+                                hasInnoextract
+                                    ? "Use 'Extract Directly' for multi-part GOG / Inno packages or if Wine setup crashes."
+                                    : "Install 'innoextract' (brew install innoextract) for direct extraction if Wine setup fails."
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+
+                GridRow {
+                    Text("Arguments")
                         .foregroundStyle(.secondary)
-                    }
+                    TextField("", text: $installerArgumentsText, prompt: Text("Optional (e.g. /SILENT)"))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.body.monospaced())
+                        .disabled(isRunningInstaller)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                TextField("Optional Installer Arguments (e.g. /SILENT)", text: $installerArgumentsText)
-                    .font(.body.monospaced())
-                    .disabled(isRunningInstaller)
-
-                Picker("Target Bottle", selection: $bottleChoice) {
-                    ForEach(BottleChoice.allCases, id: \.self) { choice in
-                        Text(choice.rawValue).tag(choice)
+                GridRow {
+                    Text("Target Bottle")
+                        .foregroundStyle(.secondary)
+                    Picker("", selection: $bottleChoice) {
+                        ForEach(BottleChoice.allCases, id: \.self) { choice in
+                            Text(choice.rawValue).tag(choice)
+                        }
                     }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .disabled(isRunningInstaller || store.bottles.isEmpty)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help("Create a fresh isolated APFS bottle for this game or run the installer inside an existing bottle")
                 }
-                .pickerStyle(.segmented)
-                .disabled(isRunningInstaller || store.bottles.isEmpty)
-                .help("Create a fresh isolated APFS bottle for this game or run the installer inside an existing bottle")
 
                 if bottleChoice == .newBottle {
-                    TextField("Game / Bottle Name", text: $bottleName)
-                        .disabled(isRunningInstaller)
+                    GridRow {
+                        Text("Game / Bottle")
+                            .foregroundStyle(.secondary)
+                        TextField("", text: $bottleName, prompt: Text("Display name for bottle & game"))
+                            .textFieldStyle(.roundedBorder)
+                            .disabled(isRunningInstaller)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
 
                     if !store.engines.isEmpty {
-                        Picker("Engine Bundle", selection: $selectedEngineId) {
-                            Text("Default FOSS Engine").tag("")
-                            ForEach(store.engines) { item in
-                                Text(item.manifest.engineId).tag(item.id)
+                        GridRow {
+                            Text("Engine Bundle")
+                                .foregroundStyle(.secondary)
+                            Picker("", selection: $selectedEngineId) {
+                                Text("Default FOSS Engine").tag("")
+                                ForEach(store.engines) { item in
+                                    Text(item.manifest.engineId).tag(item.id)
+                                }
                             }
+                            .labelsHidden()
+                            .disabled(isRunningInstaller)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .help("Choose the FOSS Engine Bundle that powers this new bottle")
                         }
-                        .disabled(isRunningInstaller)
-                        .help("Choose the FOSS Engine Bundle that powers this new bottle")
                     }
 
-                    Picker("Windows Version", selection: $windowsVersion) {
-                        ForEach(WindowsVersion.allCases, id: \.self) { ver in
-                            Text(ver.rawValue.uppercased()).tag(ver)
+                    GridRow {
+                        Text("Windows")
+                            .foregroundStyle(.secondary)
+                        Picker("", selection: $windowsVersion) {
+                            ForEach(WindowsVersion.allCases, id: \.self) { ver in
+                                Text(ver.rawValue.uppercased()).tag(ver)
+                            }
                         }
+                        .labelsHidden()
+                        .disabled(isRunningInstaller)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .help("Windows OS version reported by Wine during installation")
                     }
-                    .disabled(isRunningInstaller)
-                    .help("Windows OS version reported by Wine during installation")
                 } else if !store.bottles.isEmpty {
-                    Picker("Existing Bottle", selection: $selectedExistingBottleId) {
-                        ForEach(store.bottles) { bottle in
-                            Text("\(bottle.displayName) (\(bottle.engineId))").tag(Optional(bottle.bottleId))
+                    GridRow {
+                        Text("Existing Bottle")
+                            .foregroundStyle(.secondary)
+                        Picker("", selection: $selectedExistingBottleId) {
+                            ForEach(store.bottles) { bottle in
+                                Text("\(bottle.displayName) (\(bottle.engineId))")
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .tag(Optional(bottle.bottleId))
+                            }
                         }
+                        .labelsHidden()
+                        .disabled(isRunningInstaller)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .help("Run the installer inside this existing bottle (useful for DLCs, patches, or launchers)")
                     }
-                    .disabled(isRunningInstaller)
-                    .help("Run the installer inside this existing bottle (useful for DLCs, patches, or launchers)")
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if isRunningInstaller {
                 HStack(spacing: 10) {
@@ -218,11 +277,11 @@ struct RunInstallerSheet: View {
                 .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
             }
 
-            HStack {
+            HStack(spacing: 10) {
                 if let existingId = selectedExistingBottleId ?? preselectedBottleId,
                    bottleChoice == .existingBottle,
                    !isRunningInstaller {
-                    Button("Skip to Pick Existing .exe") {
+                    Button("Skip to Pick .exe") {
                         skipToExecutableSelection(bottleId: existingId)
                     }
                     .help("Skip running an installer and pick an executable already inside this bottle's drive_c")
@@ -235,7 +294,7 @@ struct RunInstallerSheet: View {
                     .help("Close without running the installer")
 
                 if detectedInnoSetup && hasInnoextract {
-                    Button("Extract Directly (FOSS)") {
+                    Button("Extract Directly") {
                         startInnoextractRun()
                     }
                     .disabled(
@@ -260,21 +319,25 @@ struct RunInstallerSheet: View {
                 .help("Provision or load the target bottle, map the installer directory cleanly as I:\\, and launch the Windows installer")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - Step 2: Select Installed Executable
 
     private func postInstallSelectionView(outcome: AppStore.InstallerRunOutcome) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
+            HStack(spacing: 12) {
                 Text("Bottle: \(outcome.bottle.displayName) · Exit: \(outcome.exitCode) · Clean Reap: \(outcome.cleanReap ? "YES" : "NO")")
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
-                Spacer()
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Rescan drive_c") {
                     rescanBottle(bottle: outcome.bottle, prefixURL: outcome.prefixURL)
                 }
                 .controlSize(.small)
+                .fixedSize()
                 .help("Re-scan the bottle's drive_c folder for Windows executables")
             }
 
@@ -336,24 +399,53 @@ struct RunInstallerSheet: View {
                 }
             }
 
-            Form {
-                HStack {
-                    TextField("Selected Game .exe", text: $selectedExecutablePath)
-                        .font(.body.monospaced())
-                        .onChange(of: selectedExecutablePath) { _, newValue in
-                            runLiveInspect(path: newValue, engineId: outcome.bottle.engineId)
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 12) {
+                GridRow {
+                    Text("Game .exe")
+                        .foregroundStyle(.secondary)
+                        .gridColumnAlignment(.trailing)
+                    HStack(spacing: 8) {
+                        TextField("", text: $selectedExecutablePath, prompt: Text("/path/to/game.exe"))
+                            .textFieldStyle(.roundedBorder)
+                            .font(.body.monospaced())
+                            .onChange(of: selectedExecutablePath) { _, newValue in
+                                runLiveInspect(path: newValue, engineId: outcome.bottle.engineId)
+                            }
+                        Button("Browse...") {
+                            chooseInstalledExecutable(startingAt: outcome.prefixURL.appendingPathComponent("drive_c", isDirectory: true))
                         }
-                    Button("Browse...") {
-                        chooseInstalledExecutable(startingAt: outcome.prefixURL.appendingPathComponent("drive_c", isDirectory: true))
+                        .fixedSize()
+                        .help("Browse inside the bottle's drive_c (or external folder) for the game executable")
                     }
-                    .help("Browse inside the bottle's drive_c (or external folder) for the game executable")
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                TextField("Display Title", text: $displayTitle)
-                TextField("Optional Steam AppID", text: $steamAppIdText)
-                Stepper("Validation Ladder Rung: \(ladderRung)", value: $ladderRung, in: 0...5)
-                    .help("Assign a validation ladder rung (0-5) for library sorting")
+                GridRow {
+                    Text("Display Title")
+                        .foregroundStyle(.secondary)
+                    TextField("", text: $displayTitle, prompt: Text("Game display name"))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                GridRow {
+                    Text("Steam AppID")
+                        .foregroundStyle(.secondary)
+                    TextField("", text: $steamAppIdText, prompt: Text("Optional"))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.body.monospaced())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                GridRow {
+                    Text("Ladder Rung")
+                        .foregroundStyle(.secondary)
+                    Stepper("Rung \(ladderRung)", value: $ladderRung, in: 0...5)
+                        .help("Assign a validation ladder rung (0-5) for library sorting")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if let meta = previewMeta {
                 VStack(alignment: .leading, spacing: 4) {

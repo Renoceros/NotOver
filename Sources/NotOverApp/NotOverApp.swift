@@ -153,17 +153,20 @@ struct SidebarLibraryView: View {
                                     Text(game.title)
                                         .font(.body.weight(.medium))
                                         .lineLimit(1)
+                                        .truncationMode(.middle)
                                     Text("[R\(game.ladderRung)]")
                                         .font(.caption2.monospaced().bold())
                                         .foregroundStyle(.secondary)
+                                        .fixedSize()
                                 }
                                 Text("\(game.peMetadata.machine.rawValue) · \(game.graphicsRoute.backend.rawValue)")
                                     .font(.caption2.monospaced())
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
+                                    .truncationMode(.tail)
                             }
 
-                            Spacer()
+                            Spacer(minLength: 4)
 
                             if store.runningGameIds.contains(game.gameId) {
                                 Text("ACTIVE")
@@ -172,6 +175,7 @@ struct SidebarLibraryView: View {
                                     .padding(.vertical, 2)
                                     .background(Color.green.opacity(0.2), in: Capsule())
                                     .foregroundStyle(.green)
+                                    .fixedSize()
                             }
                         }
                         .tag(game.gameId)
@@ -189,9 +193,13 @@ struct SidebarLibraryView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.manifest.engineId)
                                 .font(.caption.monospaced().bold())
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                             Text("Wine \(item.manifest.components.wine.version) · \(item.manifest.translationProfile.rawValue)")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                         }
                     }
                 }
@@ -202,9 +210,13 @@ struct SidebarLibraryView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(bottle.displayName)
                             .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                         Text("\(bottle.windowsVersion.rawValue) · \(bottle.syncPrimitive.rawValue) · Vault: \(bottle.shaderVaultEnabled ? "ON" : "OFF")")
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                 }
             }
@@ -223,12 +235,15 @@ struct StatusBannerStrip: View {
                     .foregroundStyle(.red)
                 Text(error)
                     .font(.caption.monospaced())
-                Spacer()
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Dismiss") {
                     store.errorMessage = nil
                 }
                 .buttonStyle(.plain)
                 .font(.caption)
+                .fixedSize()
                 .help("Dismiss this error banner")
             }
             .padding(.horizontal, 12)
@@ -240,7 +255,9 @@ struct StatusBannerStrip: View {
                     .foregroundStyle(.secondary)
                 Text(status)
                     .font(.caption.monospaced())
-                Spacer()
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -286,18 +303,20 @@ struct EmptyLibraryStateView: View {
                     .foregroundStyle(.orange)
             }
 
-            HStack(spacing: 12) {
-                Button("Add Local Windows .exe") {
-                    onAddLocal()
-                }
-                .buttonStyle(.borderedProminent)
-                .help("Browse for an existing Windows .exe on your Mac and provision an isolated bottle")
+            VStack(spacing: 10) {
+                HStack(spacing: 12) {
+                    Button("Add Local Windows .exe") {
+                        onAddLocal()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .help("Browse for an existing Windows .exe on your Mac and provision an isolated bottle")
 
-                Button("Run Installer (.exe / .msi)") {
-                    onRunInstaller()
+                    Button("Run Installer (.exe / .msi)") {
+                        onRunInstaller()
+                    }
+                    .buttonStyle(.bordered)
+                    .help("Run a Windows setup .exe or .msi in an isolated bottle, then pick the installed game executable")
                 }
-                .buttonStyle(.bordered)
-                .help("Run a Windows setup .exe or .msi in an isolated bottle, then pick the installed game executable")
 
                 Button("Fetch Rung 1 MMMVP: Papers, Please (Steam QR)") {
                     onInstallPicoPark()

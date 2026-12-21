@@ -39,17 +39,22 @@ struct GameInspectorView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
+                        .fixedSize()
 
                     Text(game.title)
                         .font(.title.bold())
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(game.title)
                 }
 
                 Text(game.executablePath)
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
+                    .help(game.executablePath)
 
                 if let sample = store.liveTelemetry[game.gameId] {
                     Text(
@@ -63,11 +68,11 @@ struct GameInspectorView: View {
                     )
                     .font(.caption.monospaced())
                     .foregroundStyle(.green)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 }
             }
-            .layoutPriority(1)
-
-            Spacer(minLength: 12)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 8) {
                 if isRunning {
@@ -123,67 +128,30 @@ struct GameInspectorView: View {
     private var graphicsRoutingSection: some View {
         GroupBox("Graphics Translation & Metal 4 Routing") {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 16) {
-                    Picker(
-                        "Backend",
-                        selection: Binding(
-                            get: { game.graphicsRoute.backend },
-                            set: { newBackend in
-                                var updated = game
-                                updated.graphicsRoute.selectionMode = .manualOverride
-                                updated.graphicsRoute.backend = newBackend
-                                if newBackend == .dxmtD3d11 || newBackend == .d9mtD3d9 || newBackend == .gdiSoftware {
-                                    updated.graphicsRoute.vulkanIcd = .none
-                                } else if updated.graphicsRoute.vulkanIcd == .none {
-                                    updated.graphicsRoute.vulkanIcd = .kosmickrisp
-                                }
-                                Task { await store.updateGame(updated) }
-                            }
-                        )
-                    ) {
-                        ForEach(GraphicsBackend.allCases, id: \.self) { backend in
-                            Text(backend.displayLabel).tag(backend)
-                        }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 16) {
+                        backendPicker
+                            .frame(minWidth: 220, maxWidth: 320)
+                        vulkanIcdPicker
+                            .frame(minWidth: 160, maxWidth: 210)
+                        metalHudToggle
+                            .fixedSize()
                     }
-                    .frame(minWidth: 200, maxWidth: 320)
-                    .help("Choose the Direct3D/OpenGL/Vulkan translation backend (auto-selected from PE imports unless manually overridden)")
 
-                    Picker(
-                        "Vulkan ICD",
-                        selection: Binding(
-                            get: { game.graphicsRoute.vulkanIcd },
-                            set: { newIcd in
-                                var updated = game
-                                updated.graphicsRoute.selectionMode = .manualOverride
-                                updated.graphicsRoute.vulkanIcd = newIcd
-                                Task { await store.updateGame(updated) }
-                            }
-                        )
-                    ) {
-                        ForEach(VulkanICDChoice.allCases, id: \.self) { icd in
-                            Text(icd.rawValue).tag(icd)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 16) {
+                            backendPicker
+                                .frame(maxWidth: 320)
+                            metalHudToggle
+                                .fixedSize()
                         }
+                        vulkanIcdPicker
+                            .frame(maxWidth: 240)
                     }
-                    .frame(minWidth: 150, maxWidth: 200)
-                    .help("Select the Vulkan-on-Metal ICD driver (used by DXVK, vkd3d-proton, and Vulkan backends; none for 1-hop DXMT)")
-
-                    Toggle(
-                        "Metal HUD",
-                        isOn: Binding(
-                            get: { game.graphicsRoute.metalHudEnabled },
-                            set: { enabled in
-                                var updated = game
-                                updated.graphicsRoute.metalHudEnabled = enabled
-                                Task { await store.updateGame(updated) }
-                            }
-                        )
-                    )
-                    .fixedSize()
-                    .help("Overlay Apple's native Metal Performance HUD (FPS, frame time, GPU memory) on the game window")
                 }
 
                 if game.graphicsRoute.backend == .dxmtD3d11 {
-                    HStack {
+                    HStack(spacing: 12) {
                         Text(String(format: "MetalFX Spatial Scale: %.2fx", game.graphicsRoute.metalFxSpatialScale))
                             .font(.caption.monospaced())
                             .frame(width: 220, alignment: .leading)
@@ -208,8 +176,69 @@ struct GameInspectorView: View {
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
             }
-            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
         }
+    }
+
+    private var backendPicker: some View {
+        Picker(
+            "Backend",
+            selection: Binding(
+                get: { game.graphicsRoute.backend },
+                set: { newBackend in
+                    var updated = game
+                    updated.graphicsRoute.selectionMode = .manualOverride
+                    updated.graphicsRoute.backend = newBackend
+                    if newBackend == .dxmtD3d11 || newBackend == .d9mtD3d9 || newBackend == .gdiSoftware {
+                        updated.graphicsRoute.vulkanIcd = .none
+                    } else if updated.graphicsRoute.vulkanIcd == .none {
+                        updated.graphicsRoute.vulkanIcd = .kosmickrisp
+                    }
+                    Task { await store.updateGame(updated) }
+                }
+            )
+        ) {
+            ForEach(GraphicsBackend.allCases, id: \.self) { backend in
+                Text(backend.displayLabel).tag(backend)
+            }
+        }
+        .help("Choose the Direct3D/OpenGL/Vulkan translation backend (auto-selected from PE imports unless manually overridden)")
+    }
+
+    private var vulkanIcdPicker: some View {
+        Picker(
+            "Vulkan ICD",
+            selection: Binding(
+                get: { game.graphicsRoute.vulkanIcd },
+                set: { newIcd in
+                    var updated = game
+                    updated.graphicsRoute.selectionMode = .manualOverride
+                    updated.graphicsRoute.vulkanIcd = newIcd
+                    Task { await store.updateGame(updated) }
+                }
+            )
+        ) {
+            ForEach(VulkanICDChoice.allCases, id: \.self) { icd in
+                Text(icd.rawValue).tag(icd)
+            }
+        }
+        .help("Select the Vulkan-on-Metal ICD driver (used by DXVK, vkd3d-proton, and Vulkan backends; none for 1-hop DXMT)")
+    }
+
+    private var metalHudToggle: some View {
+        Toggle(
+            "Metal HUD",
+            isOn: Binding(
+                get: { game.graphicsRoute.metalHudEnabled },
+                set: { enabled in
+                    var updated = game
+                    updated.graphicsRoute.metalHudEnabled = enabled
+                    Task { await store.updateGame(updated) }
+                }
+            )
+        )
+        .help("Overlay Apple's native Metal Performance HUD (FPS, frame time, GPU memory) on the game window")
     }
 
     private var peTelemetrySection: some View {
@@ -241,14 +270,14 @@ struct GameInspectorView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(8)
+            .padding(10)
 
             if game.peMetadata.detectedRuntimeTags.contains(.steamstubDrm) {
                 Text("[STEAMSTUB DRM] Executable contains a Valve .bind section (exits 53 without active Steam). Install 'steam_client' in Bottle Settings to launch via Steam.")
                     .font(.caption.monospaced())
                     .foregroundStyle(.orange)
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 8)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 10)
             }
         }
     }
@@ -256,7 +285,11 @@ struct GameInspectorView: View {
     private var benchmarkSection: some View {
         GroupBox("Latest Hardware Telemetry Benchmark") {
             if let bench = game.latestBenchmark {
-                HStack(spacing: 28) {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 120, maximum: 180), alignment: .leading)],
+                    alignment: .leading,
+                    spacing: 16
+                ) {
                     metricItem(label: "Verdict", value: bench.status?.rawValue ?? "untested")
                     metricItem(label: "Run Duration", value: bench.coldLaunchMs.map { "\($0) ms" } ?? "—")
                     if let fps = bench.steadyStateFps {
@@ -272,13 +305,13 @@ struct GameInspectorView: View {
                     )
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8)
+                .padding(10)
             } else {
                 Text("No run recorded yet. Launch the executable to capture Mach unified-memory and reaper metrics.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
+                    .padding(10)
             }
         }
     }
@@ -294,7 +327,7 @@ struct GameInspectorView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8)
+                .padding(10)
                 .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
             } else {
                 Text("Assigned Engine or Bottle unavailable.")

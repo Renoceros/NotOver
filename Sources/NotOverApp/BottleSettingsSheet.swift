@@ -23,71 +23,113 @@ struct BottleSettingsSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Bottle & Display Settings — \(game.title)")
                 .font(.title3.bold())
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(game.title)
 
             if let currentBottle = bottle {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Form {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 12) {
                             if !store.engines.isEmpty {
-                                Picker("Engine Bundle", selection: $selectedEngineId) {
-                                    ForEach(store.engines) { item in
-                                        Text(item.manifest.engineId).tag(item.id)
+                                GridRow {
+                                    Text("Engine Bundle")
+                                        .foregroundStyle(.secondary)
+                                        .gridColumnAlignment(.trailing)
+                                    Picker("", selection: $selectedEngineId) {
+                                        ForEach(store.engines) { item in
+                                            Text(item.manifest.engineId).tag(item.id)
+                                        }
+                                    }
+                                    .labelsHidden()
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .help("Select which FOSS Engine Bundle runs this bottle (allows A/B testing or upgrading engines per game)")
+                                }
+                            }
+
+                            GridRow {
+                                Text("Windows Version")
+                                    .foregroundStyle(.secondary)
+                                Picker("", selection: $windowsVersion) {
+                                    ForEach(WindowsVersion.allCases, id: \.self) { ver in
+                                        Text(ver.rawValue.uppercased()).tag(ver)
                                     }
                                 }
-                                .help("Select which FOSS Engine Bundle runs this bottle (allows A/B testing or upgrading engines per game)")
+                                .labelsHidden()
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .help("Windows OS version reported by Wine inside this bottle")
                             }
 
-                            Picker("Windows Version", selection: $windowsVersion) {
-                                ForEach(WindowsVersion.allCases, id: \.self) { ver in
-                                    Text(ver.rawValue.uppercased()).tag(ver)
+                            GridRow {
+                                Text("Sync Primitive")
+                                    .foregroundStyle(.secondary)
+                                Picker("", selection: $syncPrimitive) {
+                                    ForEach(SyncPrimitive.allCases, id: \.self) { sync in
+                                        Text(sync.rawValue).tag(sync)
+                                    }
                                 }
+                                .labelsHidden()
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .help("Thread synchronization primitive (msync uses Mach semaphores for lowest overhead on macOS)")
                             }
-                            .help("Windows OS version reported by Wine inside this bottle")
 
-                            Picker("Sync Primitive", selection: $syncPrimitive) {
-                                ForEach(SyncPrimitive.allCases, id: \.self) { sync in
-                                    Text(sync.rawValue).tag(sync)
+                            GridRow {
+                                Text("Display & Cache")
+                                    .foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Toggle("Retina / HiDPI Mode (winemac.drv)", isOn: $retinaMode)
+                                        .help("Render at native Apple Retina pixel density instead of scaled 1x resolution")
+                                    Toggle("Global ShaderVault Cache", isOn: $shaderVaultEnabled)
+                                        .help("Persist compiled Metal, DXMT, DXVK, and KosmicKrisp shaders across bottle resets")
+                                    Toggle("Virtual Desktop", isOn: $virtualDesktopEnabled)
+                                        .help("Contain the game inside a fixed-size Wine virtual desktop window")
+                                    if virtualDesktopEnabled {
+                                        HStack(spacing: 8) {
+                                            TextField("", text: $vdWidthText, prompt: Text("Width"))
+                                                .textFieldStyle(.roundedBorder)
+                                                .frame(width: 90)
+                                                .help("Virtual desktop width in pixels")
+                                            Text("x")
+                                                .foregroundStyle(.secondary)
+                                            TextField("", text: $vdHeightText, prompt: Text("Height"))
+                                                .textFieldStyle(.roundedBorder)
+                                                .frame(width: 90)
+                                                .help("Virtual desktop height in pixels")
+                                        }
+                                    }
                                 }
-                            }
-                            .help("Thread synchronization primitive (msync uses Mach semaphores for lowest overhead on macOS)")
-
-                            Toggle("Retina / HiDPI Mode (winemac.drv)", isOn: $retinaMode)
-                                .help("Render at native Apple Retina pixel density instead of scaled 1x resolution")
-
-                            HStack {
-                                Text("LogPixels DPI: \(Int(dpi))")
-                                    .frame(width: 150, alignment: .leading)
-                                Slider(value: $dpi, in: 96...384, step: 24)
-                                    .help("Windows UI scaling DPI written to registry LogPixels (96 = 100%, 192 = 200%)")
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
 
-                            Toggle("Global ShaderVault Cache", isOn: $shaderVaultEnabled)
-                                .help("Persist compiled Metal, DXMT, DXVK, and KosmicKrisp shaders across bottle resets")
-
-                            Toggle("Virtual Desktop", isOn: $virtualDesktopEnabled)
-                                .help("Contain the game inside a fixed-size Wine virtual desktop window")
-                            if virtualDesktopEnabled {
-                                HStack {
-                                    TextField("Width", text: $vdWidthText)
-                                        .help("Virtual desktop width in pixels")
-                                    Text("x")
-                                    TextField("Height", text: $vdHeightText)
-                                        .help("Virtual desktop height in pixels")
+                            GridRow {
+                                Text("LogPixels DPI")
+                                    .foregroundStyle(.secondary)
+                                HStack(spacing: 12) {
+                                    Slider(value: $dpi, in: 96...384, step: 24)
+                                        .help("Windows UI scaling DPI written to registry LogPixels (96 = 100%, 192 = 200%)")
+                                    Text("\(Int(dpi))")
+                                        .font(.caption.monospaced())
+                                        .frame(width: 36, alignment: .trailing)
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
                         GroupBox("Dependency Verbs (SHA-256 Cached)") {
-                            VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 10) {
                                 ForEach(DependencyVerbInstaller.builtinCatalog) { spec in
                                     let installed = currentBottle.installedVerbs.contains(spec.id)
-                                    HStack {
+                                    HStack(spacing: 12) {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(spec.id)
                                                 .font(.caption.monospaced().bold())
                                             Text(spec.displayName)
                                                 .font(.caption2)
                                                 .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                                .truncationMode(.tail)
                                         }
                                         Spacer()
                                         if installed {
@@ -105,23 +147,23 @@ struct BottleSettingsSheet: View {
                                     }
                                 }
                             }
-                            .padding(6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
                         }
                     }
+                    .padding(.trailing, 4)
                 }
-                .frame(maxHeight: 420)
+                .frame(maxHeight: 430)
 
-                HStack {
-                    Button("Purge Global ShaderVault") {
+                HStack(spacing: 10) {
+                    Button("Purge ShaderVault") {
                         store.purgeShaderVault()
                     }
-                    .controlSize(.small)
                     .help("Delete all cached Metal, DXMT, DXVK, and KosmicKrisp shaders to reclaim disk space or fix shader corruption")
 
-                    Button("Run Installer (.exe / .msi)...") {
+                    Button("Run Installer...") {
                         showRunInstallerSheet = true
                     }
-                    .controlSize(.small)
                     .disabled(store.isBusy)
                     .help("Run a custom Windows .exe or .msi installer (patch, DLC, or mod) inside this bottle")
 
@@ -163,8 +205,8 @@ struct BottleSettingsSheet: View {
                 }
             }
         }
-        .padding(20)
-        .frame(width: 560)
+        .padding(24)
+        .frame(width: 600)
         .sheet(isPresented: $showRunInstallerSheet) {
             RunInstallerSheet(store: store, preselectedBottleId: game.bottleId)
         }

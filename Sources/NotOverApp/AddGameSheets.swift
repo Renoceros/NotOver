@@ -21,36 +21,69 @@ struct AddLocalExecutableSheet: View {
             Text("Add Windows Executable (.exe)")
                 .font(.title3.bold())
 
-            Form {
-                HStack {
-                    TextField("Executable Path", text: $executablePath)
-                        .font(.body.monospaced())
-                        .onChange(of: executablePath) { _, newValue in
-                            runLiveInspect(path: newValue)
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 12) {
+                GridRow {
+                    Text("Executable")
+                        .foregroundStyle(.secondary)
+                        .gridColumnAlignment(.trailing)
+                    HStack(spacing: 8) {
+                        TextField("", text: $executablePath, prompt: Text("/path/to/game.exe"))
+                            .textFieldStyle(.roundedBorder)
+                            .font(.body.monospaced())
+                            .onChange(of: executablePath) { _, newValue in
+                                runLiveInspect(path: newValue)
+                            }
+                        Button("Browse...") {
+                            chooseExecutable()
                         }
-                    Button("Browse...") {
-                        chooseExecutable()
+                        .fixedSize()
+                        .help("Open Finder to pick a Windows .exe file")
                     }
-                    .help("Open Finder to pick a Windows .exe file")
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                TextField("Display Title", text: $title)
+                GridRow {
+                    Text("Display Title")
+                        .foregroundStyle(.secondary)
+                    TextField("", text: $title, prompt: Text("Game display name"))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
 
-                TextField("Optional Steam AppID (e.g. 239030 for Papers, Please)", text: $steamAppIdText)
+                GridRow {
+                    Text("Steam AppID")
+                        .foregroundStyle(.secondary)
+                    TextField("", text: $steamAppIdText, prompt: Text("Optional (e.g. 239030 for Papers, Please)"))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.body.monospaced())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
 
-                Stepper("Validation Ladder Rung: \(ladderRung)", value: $ladderRung, in: 0...5)
-                    .help("Assign a validation ladder rung (0 = Synthetic, 1 = MMMVP, 2 = 2D/WoW64, 3 = 3D DX11, 4 = AAA DX12, 5 = Steam Play)")
+                GridRow {
+                    Text("Ladder Rung")
+                        .foregroundStyle(.secondary)
+                    Stepper("Rung \(ladderRung)", value: $ladderRung, in: 0...5)
+                        .help("Assign a validation ladder rung (0 = Synthetic, 1 = MMMVP, 2 = 2D/WoW64, 3 = 3D DX11, 4 = AAA DX12, 5 = Steam Play)")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
 
                 if !store.engines.isEmpty {
-                    Picker("Engine Bundle", selection: $selectedEngineId) {
-                        Text("Default FOSS Engine").tag("")
-                        ForEach(store.engines) { item in
-                            Text(item.manifest.engineId).tag(item.id)
+                    GridRow {
+                        Text("Engine Bundle")
+                            .foregroundStyle(.secondary)
+                        Picker("", selection: $selectedEngineId) {
+                            Text("Default FOSS Engine").tag("")
+                            ForEach(store.engines) { item in
+                                Text(item.manifest.engineId).tag(item.id)
+                            }
                         }
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .help("Choose which installed FOSS Engine Bundle will power this game's bottle")
                     }
-                    .help("Choose which installed FOSS Engine Bundle will power this game's bottle")
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if let meta = previewMeta {
                 VStack(alignment: .leading, spacing: 4) {
@@ -100,8 +133,8 @@ struct AddLocalExecutableSheet: View {
                 .help("Clone a fresh isolated APFS bottle via clonefile(2) and register this executable in NotOver")
             }
         }
-        .padding(20)
-        .frame(width: 560)
+        .padding(24)
+        .frame(width: 580)
     }
 
     private func chooseExecutable() {
@@ -156,31 +189,60 @@ struct InstallSteamDepotSheet: View {
             Text("Downloads the Windows game depot directly into an isolated NotOver directory via open-source DepotDownloader (arm64). Your native macOS Steam installs remain completely untouched. Scan the QR code shown in the Live Console Drawer with your Steam Mobile App.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-            Form {
-                TextField("Steam AppID", text: $appIdText)
-                    .font(.body.monospaced())
-                TextField("Game Title", text: $title)
-                Stepper("Validation Ladder Rung: \(ladderRung)", value: $ladderRung, in: 1...5)
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 12) {
+                GridRow {
+                    Text("Steam AppID")
+                        .foregroundStyle(.secondary)
+                        .gridColumnAlignment(.trailing)
+                    TextField("", text: $appIdText, prompt: Text("e.g. 239030"))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.body.monospaced())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                GridRow {
+                    Text("Game Title")
+                        .foregroundStyle(.secondary)
+                    TextField("", text: $title, prompt: Text("Display title in library"))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                GridRow {
+                    Text("Ladder Rung")
+                        .foregroundStyle(.secondary)
+                    Stepper("Rung \(ladderRung)", value: $ladderRung, in: 1...5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                GridRow {
+                    Text("Quick Presets")
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Button("Papers, Please (239030)") {
+                            appIdText = "239030"
+                            title = "Papers, Please"
+                            ladderRung = 1
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Fill in Steam AppID 239030 (Papers, Please — Rung 1 MMMVP)")
+
+                        Button("Overcooked! 2 (728880)") {
+                            appIdText = "728880"
+                            title = "Overcooked! 2"
+                            ladderRung = 3
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Fill in Steam AppID 728880 (Overcooked! 2 — Rung 3 3D Unity)")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack {
-                Button("Papers, Please (239030)") {
-                    appIdText = "239030"
-                    title = "Papers, Please"
-                    ladderRung = 1
-                }
-                .buttonStyle(.bordered)
-                .help("Fill in Steam AppID 239030 (Papers, Please — Rung 1 MMMVP)")
-
-                Button("Overcooked! 2 (728880)") {
-                    appIdText = "728880"
-                    title = "Overcooked! 2"
-                    ladderRung = 3
-                }
-                .buttonStyle(.bordered)
-                .help("Fill in Steam AppID 728880 (Overcooked! 2 — Rung 3 3D Unity)")
-
                 Spacer()
 
                 Button("Cancel") { dismiss() }
@@ -201,7 +263,7 @@ struct InstallSteamDepotSheet: View {
                 .help("Start DepotDownloader and display a Steam Mobile App QR code in the Live Console Drawer")
             }
         }
-        .padding(20)
-        .frame(width: 560)
+        .padding(24)
+        .frame(width: 580)
     }
 }

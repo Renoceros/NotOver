@@ -26,41 +26,49 @@ struct EngineCatalogView: View {
                     Text("No engine bundles installed in ~/Library/Application Support/NotOver/Engines/.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                        .padding(8)
+                        .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(store.engines) { item in
-                            HStack(alignment: .top) {
+                            HStack(alignment: .top, spacing: 12) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.manifest.engineId)
                                         .font(.caption.monospaced().bold())
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
                                     let dxmtVersion = item.manifest.components.graphicsTranslators.dxmt?.version ?? "none"
                                     let vkd3dVersion = item.manifest.components.graphicsTranslators.vkd3dProton?.version ?? "none"
                                     Text("Wine \(item.manifest.components.wine.version) · \(item.manifest.translationProfile.rawValue) · DXMT \(dxmtVersion) · vkd3d \(vkd3dVersion)")
                                         .font(.caption2.monospaced())
                                         .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
                                 }
                                 Spacer()
                                 Text("[FOSS-VERIFIED]")
                                     .font(.caption2.monospaced())
                                     .foregroundStyle(.green)
+                                    .fixedSize()
                             }
                         }
                     }
-                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
                 }
             }
 
             GroupBox("Remote / Local Checksummed Engine Catalog (.tar.zst)") {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack {
+                    HStack(spacing: 8) {
                         TextField("Catalog JSON URL (https:// or file://)", text: $catalogURLText)
+                            .textFieldStyle(.roundedBorder)
                             .font(.caption.monospaced())
                             .help("HTTPS or local file:// URL pointing to a NotOver engine-catalog.json index")
                         Button("Fetch Catalog") {
                             store.fetchEngineCatalog(from: catalogURLText)
                         }
+                        .fixedSize()
                         .disabled(store.isBusy)
                         .help("Load available checksummed FOSS Engine Bundles from the specified catalog URL")
                     }
@@ -74,24 +82,30 @@ struct EngineCatalogView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 ForEach(store.catalogEntries) { entry in
                                     let alreadyInstalled = store.engines.contains(where: { $0.id == entry.engineId })
-                                    HStack {
+                                    HStack(spacing: 12) {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text("\(entry.displayName) (\(entry.engineId))")
                                                 .font(.caption.monospaced().bold())
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
                                             Text("v\(entry.version) · \(entry.translationProfile.rawValue) · SHA-256: \(entry.sha256.prefix(12))...")
                                                 .font(.caption2.monospaced())
                                                 .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                                .truncationMode(.tail)
                                         }
                                         Spacer()
                                         if alreadyInstalled {
                                             Text("[INSTALLED]")
                                                 .font(.caption2.monospaced())
                                                 .foregroundStyle(.green)
+                                                .fixedSize()
                                         } else {
                                             Button("Install") {
                                                 store.installCatalogEngine(entry)
                                             }
                                             .controlSize(.small)
+                                            .fixedSize()
                                             .disabled(store.isBusy)
                                             .help("Download, verify SHA-256 checksum, and install \(entry.displayName)")
                                         }
@@ -102,7 +116,8 @@ struct EngineCatalogView: View {
                         .frame(maxHeight: 160)
                     }
                 }
-                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
             }
 
             HStack {
@@ -112,7 +127,7 @@ struct EngineCatalogView: View {
                     .help("Close the Engine Catalog sheet")
             }
         }
-        .padding(20)
+        .padding(24)
         .frame(width: 620)
     }
 }
