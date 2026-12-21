@@ -98,6 +98,21 @@
     "environmentOverrides": {
       "type": "object",
       "additionalProperties": { "type": "string" }
+    },
+    "installerRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["installerPath", "installerFileName", "usedInnoextract", "recordedAtUtc"],
+      "properties": {
+        "installerPath": { "type": "string", "minLength": 1 },
+        "installerFileName": { "type": "string", "minLength": 1 },
+        "installerArguments": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "usedInnoextract": { "type": "boolean" },
+        "recordedAtUtc": { "type": "string", "format": "date-time" }
+      }
     }
   }
 }

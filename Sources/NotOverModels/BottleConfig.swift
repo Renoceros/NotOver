@@ -40,6 +40,28 @@ public struct BottleDisplayConfig: Codable, Sendable, Equatable {
     }
 }
 
+public struct BottleInstallerRecord: Codable, Sendable, Equatable {
+    public var installerPath: String
+    public var installerFileName: String
+    public var installerArguments: [String]?
+    public var usedInnoextract: Bool
+    public var recordedAtUtc: String
+
+    public init(
+        installerPath: String,
+        installerFileName: String,
+        installerArguments: [String]? = nil,
+        usedInnoextract: Bool = false,
+        recordedAtUtc: String = ISO8601DateFormatter().string(from: Date())
+    ) {
+        self.installerPath = installerPath
+        self.installerFileName = installerFileName
+        self.installerArguments = installerArguments
+        self.usedInnoextract = usedInnoextract
+        self.recordedAtUtc = recordedAtUtc
+    }
+}
+
 public struct BottleConfig: Codable, Sendable, Equatable, Identifiable {
     public static let currentSchemaVersion = "1.0.0"
 
@@ -57,6 +79,7 @@ public struct BottleConfig: Codable, Sendable, Equatable, Identifiable {
     public var installedVerbs: [String]
     public var driveMappings: [String: String]?
     public var environmentOverrides: [String: String]
+    public var installerRecord: BottleInstallerRecord?
 
     public var id: UUID { bottleId }
 
@@ -74,7 +97,8 @@ public struct BottleConfig: Codable, Sendable, Equatable, Identifiable {
         shaderVaultEnabled: Bool = true,
         installedVerbs: [String] = [],
         driveMappings: [String: String]? = nil,
-        environmentOverrides: [String: String] = [:]
+        environmentOverrides: [String: String] = [:],
+        installerRecord: BottleInstallerRecord? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.bottleId = bottleId
@@ -90,5 +114,6 @@ public struct BottleConfig: Codable, Sendable, Equatable, Identifiable {
         self.installedVerbs = installedVerbs
         self.driveMappings = driveMappings
         self.environmentOverrides = environmentOverrides
+        self.installerRecord = installerRecord
     }
 }
