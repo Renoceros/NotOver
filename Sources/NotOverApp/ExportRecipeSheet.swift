@@ -19,6 +19,9 @@ struct ExportRecipeSheet: View {
     @State private var childProcessHintsText: String = ""
     @State private var notes: String = ""
     @State private var estimatedPayloadMB: Double?
+    @State private var installerCompanionCount: Int = 0
+    @State private var estimatedInstallerMB: Double?
+    @State private var autoDetectedInstallerNotice: String?
 
     private var bottle: BottleConfig? {
         store.bottles.first { $0.bottleId == game.bottleId }
@@ -79,12 +82,35 @@ struct ExportRecipeSheet: View {
                                 TextField("Optional: bundle setup.exe / .msi (or leave blank if friend downloads it)", text: $customInstallerPath)
                                     .textFieldStyle(.roundedBorder)
                                     .font(.caption.monospaced())
+                                    .onChange(of: customInstallerPath) { _, newVal in
+                                        updateInstallerStats(path: newVal)
+                                    }
                                 Button("Browse...") {
                                     chooseInstallerFile()
                                 }
                                 .controlSize(.small)
                                 .fixedSize()
-                                .help("Optionally select an installer .exe/.msi to bundle inside the .notover file")
+                                .help("Select an installer .exe/.msi to bundle (automatically includes matching -1.bin/.bin split chunks)")
+                                if !customInstallerPath.isEmpty {
+                                    Button("Clear") {
+                                        customInstallerPath = ""
+                                        autoDetectedInstallerNotice = nil
+                                    }
+                                    .controlSize(.small)
+                                    .fixedSize()
+                                    .help("Export settings-only .notover without bundling the installer binary")
+                                }
+                            }
+                            if let notice = autoDetectedInstallerNotice {
+                                Text(notice)
+                                    .font(.caption)
+                                    .foregroundStyle(.green)
+                            }
+                            if let mb = estimatedInstallerMB {
+                                let binNote = installerCompanionCount > 0 ? " + \(installerCompanionCount) companion .bin chunk(s)" : ""
+                                Text(String(format: "Installer payload\(binNote): %.1f MB", mb))
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(mb > 1500 ? .orange : .secondary)
                             }
                             HStack(spacing: 12) {
                                 TextField("Installer args (optional)", text: $installerArgsText)
@@ -160,9 +186,26 @@ struct ExportRecipeSheet: View {
         }
         .padding(24)
         .frame(width: 650)
-        .onAppear {
+        .task {
             if game.steamIntegration.steamAppId != nil {
                 acquisitionKind = .steamDepot
+            } else if let bottle {
+                let title = game.title
+                let detected = await Task.detached(priority: .userInitiated) {
+                    NotOverRecipeService().discoverInstallerSource(for: bottle, gameTitle: title)
+                }.value
+                if let detected {
+                    acquisitionKind = .installerRequired
+                    customInstallerPath = detected.installerPath
+                    preferInnoextract = detected.usedInnoextract
+                    if let args = detected.installerArguments, !args.isEmpty {
+                        installerArgsText = args.joined(separator: " ")
+                    }
+                    autoDetectedInstallerNotice = "Auto-matched original installer: \(detected.installerFileName)"
+                    updateInstallerStats(path: detected.installerPath)
+                } else {
+                    acquisitionKind = .externalExecutable
+                }
             } else {
                 acquisitionKind = .externalExecutable
             }
@@ -208,23 +251,44 @@ struct ExportRecipeSheet: View {
         guard panel.runModal() == .OK, let destURL = panel.url else { return }
 
         let recipe = buildRecipe()
-        let payloadURL: URL?
+        let payloadURLs: [URL]
         if acquisitionKind == .bundledFiles && includePayload {
-            payloadURL = URL(fileURLWithPath: game.workingDirectory ?? URL(fileURLWithPath: game.executablePath).deletingLastPathComponent().path)
+            payloadURLs = [URL(fileURLWithPath: game.workingDirectory ?? URL(fileURLWithPath: game.executablePath).deletingLastPathComponent().path)]
         } else if acquisitionKind == .installerRequired {
             let trimmedInstaller = customInstallerPath.trimmingCharacters(in: .whitespacesAndNewlines)
-            payloadURL = trimmedInstaller.isEmpty ? nil : URL(fileURLWithPath: trimmedInstaller)
+            payloadURLs = trimmedInstaller.isEmpty
+                ? []
+                : NotOverRecipeService.installerCompanionFiles(for: URL(fileURLWithPath: trimmedInstaller))
         } else {
-            payloadURL = nil
+            payloadURLs = []
         }
 
         store.exportNotOverArchive(
             for: game,
             recipe: recipe,
-            payloadSourceURL: payloadURL,
+            payloadSourceURLs: payloadURLs,
             destinationURL: destURL
         )
         dismiss()
+    }
+
+    private func updateInstallerStats(path: String) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            installerCompanionCount = 0
+            estimatedInstallerMB = nil
+            return
+        }
+        let targetURL = URL(fileURLWithPath: trimmed)
+        Task.detached(priority: .utility) {
+            let files = NotOverRecipeService.installerCompanionFiles(for: targetURL)
+            let count = max(0, files.count - 1)
+            let mb: Double? = files.isEmpty ? nil : Double(NotOverRecipeService.totalBytes(for: files)) / (1024.0 * 1024.0)
+            await MainActor.run {
+                installerCompanionCount = count
+                estimatedInstallerMB = mb
+            }
+        }
     }
 
     private func chooseInstallerFile() {

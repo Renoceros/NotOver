@@ -274,6 +274,16 @@ public final class AppStore {
             (engine, engineRootURL) = try await engineRegistry.engine(id: bottle.engineId)
         }
 
+        let loadedOrCreatedBottle = bottle
+        var updatedBottleRecord = loadedOrCreatedBottle
+        updatedBottleRecord.installerRecord = BottleInstallerRecord(
+            installerPath: installerURL.standardizedFileURL.path,
+            installerFileName: installerURL.lastPathComponent,
+            installerArguments: nil,
+            usedInnoextract: true
+        )
+        try bottleService.saveBottle(updatedBottleRecord)
+
         let preSnapshot = installerService.snapshotDriveCExecutables(prefixURL: prefixURL)
         let prepared = try installerService.synthesizeInstallerLaunchPlan(
             installerURL: installerURL,
@@ -283,6 +293,12 @@ public final class AppStore {
             engine: engine,
             engineRootURL: engineRootURL,
             bottleService: bottleService
+        )
+        bottle.installerRecord = BottleInstallerRecord(
+            installerPath: installerURL.standardizedFileURL.path,
+            installerFileName: installerURL.lastPathComponent,
+            installerArguments: arguments.isEmpty ? nil : arguments,
+            usedInnoextract: false
         )
         try bottleService.saveBottle(bottle)
 
@@ -396,6 +412,16 @@ public final class AppStore {
             prefixURL = loaded.prefixURL
         }
 
+        let loadedOrCreatedBottle = bottle
+        var updatedBottleRecord = loadedOrCreatedBottle
+        updatedBottleRecord.installerRecord = BottleInstallerRecord(
+            installerPath: installerURL.standardizedFileURL.path,
+            installerFileName: installerURL.lastPathComponent,
+            installerArguments: nil,
+            usedInnoextract: true
+        )
+        try bottleService.saveBottle(updatedBottleRecord)
+
         let preSnapshot = installerService.snapshotDriveCExecutables(prefixURL: prefixURL)
         let destDir = try installerService.defaultInstallTargetDirectory(
             prefixURL: prefixURL,
@@ -443,7 +469,7 @@ public final class AppStore {
         await reloadAll()
         statusMessage = "[INNOEXTRACT] Unpacked '\(installerURL.lastPathComponent)' (exit=\(exitCode), \(newCandidates.count) new exe(s))."
         return InstallerRunOutcome(
-            bottle: bottle,
+            bottle: updatedBottleRecord,
             prefixURL: prefixURL,
             exitCode: exitCode,
             cleanReap: true,
@@ -843,24 +869,31 @@ public final class AppStore {
         )
     }
 
+    public func resolveInstallerSuggestion(for game: GameProfile, bottle: BottleConfig) -> BottleInstallerRecord? {
+        recipeService.discoverInstallerSource(for: bottle, gameTitle: game.title)
+    }
+
     public func exportNotOverArchive(
         for game: GameProfile,
         recipe: NotOverRecipe,
-        payloadSourceURL: URL?,
+        payloadSourceURLs: [URL],
         destinationURL: URL
     ) {
         isBusy = true
+        statusMessage = "[EXPORT] Packaging '\(destinationURL.lastPathComponent)'..."
         let iconData = GameIconCache.shared.pngData(for: game)
         let currentRecipeService = self.recipeService
         Task {
             defer { self.isBusy = false }
             do {
-                try currentRecipeService.exportNotOverArchive(
-                    recipe: recipe,
-                    iconPNGData: iconData,
-                    payloadSourceURL: payloadSourceURL,
-                    to: destinationURL
-                )
+                try await Task.detached(priority: .userInitiated) {
+                    try currentRecipeService.exportNotOverArchive(
+                        recipe: recipe,
+                        iconPNGData: iconData,
+                        payloadSourceURLs: payloadSourceURLs,
+                        to: destinationURL
+                    )
+                }.value
                 self.statusMessage = "[EXPORTED] \(destinationURL.lastPathComponent)"
             } catch {
                 self.errorMessage = error.localizedDescription
