@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Testing
+@testable import NotOverCore
 @testable import NotOverModels
 @testable import NotOverRuntime
 
@@ -332,5 +333,62 @@ struct RuntimeSupervisorTests {
         }
         #expect(kill(proc.processIdentifier, 0) != 0)
         _ = logBuffer
+    }
+
+    @Test("SelfTestHarnessRunner resolves bundled probe binary and synthesizes Z-quarantined DXMT plan")
+    func selfTestHarnessBuildsDeterministicPlan() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("notover-selftest-unit-\(UUID().uuidString)")
+        let paths = AppPaths(rootURL: tempRoot)
+        try paths.ensureDirectoriesExist()
+        try fm.createDirectory(at: paths.probesDirURL, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let probeURL = paths.probesDirURL.appendingPathComponent("notover_test.exe")
+        try Data("MZ".utf8).write(to: probeURL)
+
+        let runner = SelfTestHarnessRunner()
+        let resolvedURL = runner.resolveTestExecutableURL(paths: paths, bundleResourceURL: nil)
+        #expect(resolvedURL?.path == probeURL.path)
+
+        let engineURL = paths.enginesDirURL.appendingPathComponent("wine-11.23-arm64ec-fex-r1", isDirectory: true)
+        let manifest = EngineManifest(
+            engineId: "wine-11.23-arm64ec-fex-r1",
+            displayName: "ARM64EC Test Engine",
+            version: "11.23.0-r1",
+            buildDateUtc: "2026-12-23T00:00:00Z",
+            translationProfile: .arm64ecFex,
+            provenance: EngineProvenance(
+                builderRecipeCommit: "0123456",
+                archiveSha256: String(repeating: "a", count: 64)
+            ),
+            components: EngineComponents(
+                wine: ComponentDescriptor(name: "Wine", version: "11.23", spdxLicense: .lgpl2_1OrLater, upstreamRepo: "https://gitlab.winehq.org/wine/wine", commitOrTag: "11.23"),
+                cpuTranslator: ComponentDescriptor(name: "FEX", version: "2611", spdxLicense: .mit, upstreamRepo: "https://github.com/FEX-Emu/FEX", commitOrTag: "2611"),
+                vulkanDriver: ComponentDescriptor(name: "KosmicKrisp", version: "26.2.0", spdxLicense: .mit, upstreamRepo: "https://github.com/Gcenx/kosmickrisp-dxvk", commitOrTag: "main"),
+                graphicsTranslators: GraphicsTranslatorsSpec()
+            ),
+            paths: EnginePaths(
+                wineBinary: "wine/bin/wine",
+                wineserverBinary: "wine/bin/wineserver",
+                winebootBinary: "wine/bin/wineboot",
+                unixLibDir: "wine/lib/wine/aarch64-unix",
+                vulkanIcdJson: "graphics/kosmickrisp/icd.json",
+                goldenTemplatePrefixDir: "template-prefix"
+            ),
+            requiredEntitlements: [.allowJit, .allowUnsignedExecutableMemory]
+        )
+
+        let plan = try runner.buildSelfTestPlan(
+            executableURL: probeURL,
+            prefixURL: tempRoot.appendingPathComponent("prefix"),
+            engine: manifest,
+            engineRootURL: engineURL,
+            paths: paths
+        )
+        #expect(plan.environment["NOTOVER_REQUIRE_Z_QUARANTINE"] == "1")
+        #expect(plan.environment["SteamOS"] == "1")
+        #expect(plan.graphicsRoute.backend == .dxmtD3d11)
+        #expect(plan.windowsExecutablePath == "G:\\notover_test.exe")
     }
 }

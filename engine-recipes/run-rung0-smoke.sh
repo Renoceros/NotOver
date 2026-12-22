@@ -260,6 +260,15 @@ run_probe "7/8 mfplat_gc_smoke.exe (MFPlat + XInput + Boehm GC)" \
   GST_REGISTRY_1_0="$APP_SUPPORT_DIR/Caches/GStreamer/$ENGINE_ID-registry.bin"
 MFPLAT_GC_MS="$LAST_PROBE_MS"
 
+run_probe "8/8 notover_test.exe (DXMT + Window + Scoped Drive + Steam Signal Harness)" \
+  "G:\\notover_test.exe" \
+  "[PASS] notover_test" \
+  "$LOGS_DIR/notover_test.log" \
+  WINEDLLOVERRIDES="mscoree,mshtml=;d3d11,d3d10core,dxgi,winemetal=b,n" \
+  SteamOS="1" SteamDeck="1" SteamGameId="0" SteamAppId="0" \
+  NOTOVER_REQUIRE_Z_QUARANTINE="1"
+TEST_HARNESS_MS="$LAST_PROBE_MS"
+
 D3D12_MS="skipped"
 if [[ "$WITH_D3D12" -eq 1 ]]; then
   run_probe "5/5 d3d12_smoke.exe (vkd3d-proton 3.1 + KosmicKrisp Vulkan 1.4 -> Metal 4)" \
@@ -316,6 +325,7 @@ printf "  %-42s %8s ms\n" "4. d3d9_smoke32.exe (WoW64 i386 DXVK):" "$D3D9_32_MS"
 printf "  %-42s %8s ms\n" "5. opengl_smoke.exe (x86_64 OpenGL WGL):" "$OPENGL_MS"
 printf "  %-42s %8s ms\n" "6. d3d11_smoke.exe (DXMT 1-Hop Metal 4):" "$D3D11_MS"
 printf "  %-42s %8s ms\n" "7. mfplat_gc_smoke.exe (MFPlat/XInput/GC):" "$MFPLAT_GC_MS"
+printf "  %-42s %8s ms\n" "8. notover_test.exe (<32KB DXMT Harness):" "$TEST_HARNESS_MS"
 printf "  %-42s %8s ms\n" "5. d3d12_smoke.exe (vkd3d + KosmicKrisp):" "$D3D12_MS"
 printf "  %-42s %8s ms\n" "wineserver -k/-w Clean Teardown:" "$REAP_MS"
 echo "========================================================================"
