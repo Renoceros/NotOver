@@ -17,6 +17,17 @@
 
 ---
 
+## Why NotOver Was Built
+
+Most Windows-on-macOS setups force at least one compromise you cannot fix or ship around. `NotOver` is built around four deliberate constraints so every layer stays open, fast, and viable long-term on Apple Silicon:
+
+- **Without commercial wrappers (`CrossOver`):** Bottle orchestration, Retina/DPI tuning, shader caching, and portable `.notover` game recipes should not sit behind a proprietary, paid wrapper. Keeping the orchestrator and engine recipes 100% FOSS means any fix (from Wine driver patches to Chromium child-window rendering) can be inspected, rebuilt, and shared cleanly.
+- **Without proprietary graphics binaries (`Apple D3DMetal` / GPTK):** `D3DMetal` is closed-source, non-redistributable by license, and unpatchable when a specific swapchain, shader, or child-HWND bug breaks a game. `NotOver` uses open-source **DXMT** (1-hop D3D10/11 -> Metal) alongside **DXVK**, **`vkd3d-proton`**, and Mesa's **KosmicKrisp** Vulkan-on-Metal driver—so every graphics bug is fixable in code and legally redistributable.
+- **Without Rosetta 2 lock-in:** Apple has already dated general-purpose Rosetta 2 support to end in macOS 28. Any Mac gaming stack built on `x86_64` Wine Mach-O binaries has a hard expiration date. `NotOver` is engineered around **Wine 11+ ARM64EC / WoW64 + `FEX-darwin`** so Wine, `DXMT`, and `KosmicKrisp` run as native `arm64` Mach-O binaries—JIT-translating only guest Windows x86 code in-process instead of relying on Rosetta forever. *(Our bootstrap `wine-11.21-osx64-r1` bundle still uses an `x86_64` Wine slice today, with pure `arm64ec` migration tracked as a core milestone.)*
+- **Without a 20+ GB Linux virtual machine (`fxgl` / `steamac`):** Hypervisor/VM stacks (`libkrun`, guest Linux rootfs + Mesa + Proton images) burn 20+ GB of disk before installing a single game, split RAM away from macOS unified memory, and add Virtio-GPU (`Venus`) IPC serialization between Vulkan and Metal. Running Wine directly in Darwin user-space gives `~0 MB` initial bottle overhead via APFS `clonefile(2)`, native CoreAudio/HID, and direct Metal access without booting a second OS.
+
+---
+
 ## TL;DR Disclosure (Target Reader: Power Users)
 
 `NotOver` is an **early-stage, power-user FOSS orchestrator**—not a turnkey `Proton` or `CrossOver` replacement yet. Expect to assemble your Engine Bundle locally (`engine-recipes/assemble-engine-bundle.sh`), inspect logs/DLL overrides when a title misbehaves, and fetch Windows Steam depots via QR (`DepotDownloader`). Our compatibility target is **Linux Proton parity**: if a Windows game runs on Linux via Proton, that is what `NotOver` aims to support. See [Known Gaps, Caveats & Engineering Reality Check](#known-gaps-caveats--engineering-reality-check) below for full technical details.
