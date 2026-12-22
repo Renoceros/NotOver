@@ -1,6 +1,13 @@
 import Foundation
 import NotOverModels
 
+/// Match result locating a recipe's target executable inside an existing bottle's `drive_c`.
+public struct ExistingBottleExecutableMatch: Sendable, Equatable {
+    public let bottle: BottleConfig
+    public let executableURL: URL
+    public let relativeToDriveC: String
+}
+
 /// Inspected contents of an imported `.notover` archive or standalone `.notover.json` recipe.
 public struct InspectedRecipePackage: Sendable {
     public let sourceURL: URL
@@ -334,6 +341,48 @@ public struct NotOverRecipeService: Sendable {
         let dest = profileDir.appendingPathComponent("custom-icon.\(ext)", isDirectory: false)
         try data.write(to: dest, options: .atomic)
         return dest
+    }
+
+    /// Scans existing bottles' `drive_c` directories for the relative executable path declared in a recipe
+    /// so recipe-only `.notover` files can attach directly to an already-installed bottle (e.g. HoYoPlay + Genshin).
+    public func findMatchingExecutableInExistingBottles(
+        for recipe: NotOverRecipe,
+        bottles: [BottleConfig]
+    ) -> ExistingBottleExecutableMatch? {
+        let fm = FileManager.default
+        let rawCandidates = [
+            recipe.acquisition.postInstallExecutableRelativePath,
+            recipe.acquisition.relativeExecutablePath
+        ]
+        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+        .map { $0.replacingOccurrences(of: "\\", with: "/") }
+
+        guard !rawCandidates.isEmpty else { return nil }
+
+        for bottle in bottles {
+            let driveCURL = paths.bottlesDirURL
+                .appendingPathComponent(bottle.bottleId.uuidString, isDirectory: true)
+                .appendingPathComponent("prefix/drive_c", isDirectory: true)
+                .standardizedFileURL
+            guard fm.fileExists(atPath: driveCURL.path) else { continue }
+
+            for relative in rawCandidates {
+                let sanitized = relative.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                guard !sanitized.isEmpty else { continue }
+                let candidateURL = driveCURL.appendingPathComponent(sanitized, isDirectory: false).standardizedFileURL
+                guard (try? paths.validateContainment(candidateURL: candidateURL, inside: driveCURL)) != nil,
+                      fm.fileExists(atPath: candidateURL.path) else {
+                    continue
+                }
+                return ExistingBottleExecutableMatch(
+                    bottle: bottle,
+                    executableURL: candidateURL,
+                    relativeToDriveC: sanitized
+                )
+            }
+        }
+        return nil
     }
 
     // MARK: - Helpers

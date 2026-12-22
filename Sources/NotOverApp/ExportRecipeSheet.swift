@@ -124,6 +124,16 @@ struct ExportRecipeSheet: View {
                     }
                 }
 
+                if acquisitionKind == .externalExecutable {
+                    GridRow {
+                        Text("Recipe-Only")
+                            .foregroundStyle(.secondary)
+                        Text("Packages only settings & icon (~few KB). On import, NotOver automatically searches existing bottles' drive_c for '\(URL(fileURLWithPath: game.executablePath).lastPathComponent)'.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 if acquisitionKind == .installerRequired || acquisitionKind == .externalExecutable {
                     GridRow {
                         Text("Download Link")
@@ -191,10 +201,16 @@ struct ExportRecipeSheet: View {
                 acquisitionKind = .steamDepot
             } else if let bottle {
                 let title = game.title
+                let sharesBottle = store.otherGamesCount(sharingBottleWith: game) > 0
                 let detected = await Task.detached(priority: .userInitiated) {
                     NotOverRecipeService().discoverInstallerSource(for: bottle, gameTitle: title)
                 }.value
-                if let detected {
+                let installerBelongsToThisGame = detected.map { rec in
+                    !sharesBottle || rec.installerFileName.lowercased().contains(
+                        title.lowercased().split(separator: " ").first.map(String.init) ?? title.lowercased()
+                    )
+                } ?? false
+                if let detected, installerBelongsToThisGame {
                     acquisitionKind = .installerRequired
                     customInstallerPath = detected.installerPath
                     preferInnoextract = detected.usedInnoextract

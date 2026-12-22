@@ -14,6 +14,8 @@ struct ImportRecipeSheet: View {
     @State private var inspected: InspectedRecipePackage?
     @State private var inspectError: String?
     @State private var externalTargetPath: String = ""
+    @State private var selectedExistingBottleId: String = ""
+    @State private var autoMatchedBottleName: String?
     @State private var launchAfterImport: Bool = true
     @State private var isImporting: Bool = false
 
@@ -170,6 +172,39 @@ struct ImportRecipeSheet: View {
                 if r.acquisition.kind == .externalExecutable
                     || (r.acquisition.kind == .installerRequired && !pkg.hasBundledPayload) {
                     Divider()
+
+                    if r.acquisition.kind == .externalExecutable {
+                        if let matchedBottle = autoMatchedBottleName {
+                            HStack(spacing: 8) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(.green)
+                                Text("Auto-matched inside existing bottle '\(matchedBottle)' — ready to link without duplicating files.")
+                                    .font(.caption)
+                                    .foregroundStyle(.green)
+                            }
+                        } else if let relPath = r.acquisition.postInstallExecutableRelativePath {
+                            Text("Expected inside bottle drive_c: \(relPath)")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+
+                        if !store.bottles.isEmpty {
+                            HStack(spacing: 8) {
+                                Text("Target Bottle")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Picker("Target Bottle", selection: $selectedExistingBottleId) {
+                                    Text("Provision New Bottle (APFS Clone)").tag("")
+                                    ForEach(store.bottles) { bottle in
+                                        Text("Reuse: \(bottle.displayName)").tag(bottle.bottleId.uuidString)
+                                    }
+                                }
+                                .labelsHidden()
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+
                     HStack(spacing: 8) {
                         TextField(
                             r.acquisition.kind == .installerRequired
@@ -179,6 +214,22 @@ struct ImportRecipeSheet: View {
                         )
                         .textFieldStyle(.roundedBorder)
                         .font(.caption.monospaced())
+
+                        if r.acquisition.kind == .externalExecutable,
+                           let bottleUUID = UUID(uuidString: selectedExistingBottleId),
+                           let candidates = store.discoverBottleExecutables(bottleId: bottleUUID)?.candidates,
+                           !candidates.isEmpty {
+                            Menu("From Bottle") {
+                                ForEach(candidates) { candidate in
+                                    Button(candidate.relativePath) {
+                                        externalTargetPath = candidate.url.path
+                                    }
+                                }
+                            }
+                            .controlSize(.small)
+                            .fixedSize()
+                            .help("Pick an installed .exe directly from the selected bottle's drive_c")
+                        }
 
                         Button("Browse...") {
                             chooseExternalExecutable()
@@ -220,14 +271,33 @@ struct ImportRecipeSheet: View {
         guard !trimmed.isEmpty else {
             inspected = nil
             inspectError = nil
+            selectedExistingBottleId = ""
+            autoMatchedBottleName = nil
             return
         }
         do {
-            inspected = try store.inspectRecipeFile(at: URL(fileURLWithPath: trimmed))
+            let pkg = try store.inspectRecipeFile(at: URL(fileURLWithPath: trimmed))
+            inspected = pkg
             inspectError = nil
+            if pkg.recipe.acquisition.kind == .externalExecutable {
+                if let match = NotOverRecipeService(paths: store.paths)
+                    .findMatchingExecutableInExistingBottles(for: pkg.recipe, bottles: store.bottles) {
+                    selectedExistingBottleId = match.bottle.bottleId.uuidString
+                    externalTargetPath = match.executableURL.path
+                    autoMatchedBottleName = match.bottle.displayName
+                } else {
+                    selectedExistingBottleId = ""
+                    autoMatchedBottleName = nil
+                }
+            } else {
+                selectedExistingBottleId = ""
+                autoMatchedBottleName = nil
+            }
         } catch {
             inspected = nil
             inspectError = error.localizedDescription
+            selectedExistingBottleId = ""
+            autoMatchedBottleName = nil
         }
     }
 
@@ -255,7 +325,18 @@ struct ImportRecipeSheet: View {
         panel.allowsMultipleSelection = false
         panel.prompt = "Select File"
         if panel.runModal() == .OK, let url = panel.url {
-            externalTargetPath = url.path
+            let cleanPath = url.standardizedFileURL.path
+            externalTargetPath = cleanPath
+            if let containingBottle = store.bottles.first(where: { bottle in
+                let driveC = store.paths.bottlesDirURL
+                    .appendingPathComponent(bottle.bottleId.uuidString, isDirectory: true)
+                    .appendingPathComponent("prefix/drive_c", isDirectory: true)
+                    .standardizedFileURL.path
+                return cleanPath.hasPrefix(driveC + "/")
+            }) {
+                selectedExistingBottleId = containingBottle.bottleId.uuidString
+                autoMatchedBottleName = nil
+            }
         }
     }
 
@@ -274,11 +355,13 @@ struct ImportRecipeSheet: View {
 
         case .externalExecutable:
             let exeURL = URL(fileURLWithPath: externalTargetPath.trimmingCharacters(in: .whitespacesAndNewlines))
+            let existingBottleUUID = UUID(uuidString: selectedExistingBottleId)
             Task {
                 await store.addGame(
                     title: r.title,
                     executableURL: exeURL,
                     engineId: r.bottleTemplate.preferredEngineId,
+                    existingBottleId: existingBottleUUID,
                     steamAppId: r.acquisition.steamAppId,
                     ladderRung: r.ladderRung,
                     recipe: r,

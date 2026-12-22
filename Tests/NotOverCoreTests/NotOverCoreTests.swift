@@ -1161,4 +1161,47 @@ struct NotOverCoreTests {
             #expect(second.count == 1)
         }
     }
+
+    @Test("NotOverRecipeService matches recipe-only .notover executables inside existing bottle drive_c")
+    func matchRecipeExecutableInsideExistingBottle() async throws {
+        try await withTemporaryAppPaths { paths, _ in
+            let fm = FileManager.default
+            let bottle = BottleConfig(displayName: "HoYoPlay Bottle", engineId: "wine-11.21-osx64-r1")
+            let targetExe = paths.bottlesDirURL
+                .appendingPathComponent(bottle.bottleId.uuidString, isDirectory: true)
+                .appendingPathComponent("prefix/drive_c/Program Files/HoYoPlay/games/Genshin Impact game/GenshinImpact.exe")
+            try fm.createDirectory(at: targetExe.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("MZ".utf8).write(to: targetExe)
+
+            let service = NotOverRecipeService(paths: paths)
+            let recipe = NotOverRecipe(
+                title: "Genshin Impact",
+                acquisition: RecipeAcquisitionSpec(
+                    kind: .externalExecutable,
+                    relativeExecutablePath: "GenshinImpact.exe",
+                    postInstallExecutableRelativePath: "Program Files/HoYoPlay/games/Genshin Impact game/GenshinImpact.exe"
+                ),
+                bottleTemplate: RecipeBottleTemplate(),
+                launchConfig: RecipeLaunchConfig(graphicsRoute: GraphicsRoute(backend: .dxmtD3d11, vulkanIcd: .none))
+            )
+
+            let match = service.findMatchingExecutableInExistingBottles(for: recipe, bottles: [bottle])
+            #expect(match?.bottle.bottleId == bottle.bottleId)
+            #expect(match?.executableURL == targetExe.standardizedFileURL)
+            #expect(match?.relativeToDriveC == "Program Files/HoYoPlay/games/Genshin Impact game/GenshinImpact.exe")
+
+            // Path traversal outside drive_c must be rejected cleanly
+            let unsafeRecipe = NotOverRecipe(
+                title: "Escape Test",
+                acquisition: RecipeAcquisitionSpec(
+                    kind: .externalExecutable,
+                    relativeExecutablePath: "../../../../etc/passwd",
+                    postInstallExecutableRelativePath: "../../../Windows/evil.exe"
+                ),
+                bottleTemplate: RecipeBottleTemplate(),
+                launchConfig: RecipeLaunchConfig(graphicsRoute: GraphicsRoute(backend: .gdiSoftware, vulkanIcd: .none))
+            )
+            #expect(service.findMatchingExecutableInExistingBottles(for: unsafeRecipe, bottles: [bottle]) == nil)
+        }
+    }
 }
