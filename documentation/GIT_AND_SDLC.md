@@ -125,7 +125,7 @@ Because `NotOver` strictly decouples the macOS orchestrator from swappable FOSS 
 
 ## 5. Architecture Decision Records (`ADR-NNN`)
 
-Whenever an architectural trade-off is resolved (e.g., choosing `FEX-darwin` ARM64EC over `libkrun` VM, choosing SwiftPM over `.xcodeproj`, choosing `KosmicKrisp` over `MoltenVK` as primary Vulkan 1.4 ICD), a concise immutable record is appended to `documentation/TECH_DOCS.md` (Section 10) or `documentation/adr/ADR-NNN-<slug>.md` with:
+Whenever an architectural trade-off is resolved (e.g., choosing `FEX-darwin` ARM64EC over `libkrun` VM, choosing SwiftPM over `.xcodeproj`, choosing `KosmicKrisp` over `MoltenVK` as primary Vulkan 1.4 ICD), a concise immutable record is appended to `documentation/08_DECISION_LOG.md` (`D-XXX`) with:
 - **Context:** Technical forces and hardware/OS constraints on macOS 27 / M5.
 - **Decision:** Exact path chosen.
 - **Rejected Alternatives:** Why alternatives (e.g., `fxgl/steamac` VM, Rosetta-only x86_64 Wine, Electron UI) were rejected.

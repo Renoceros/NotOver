@@ -94,3 +94,14 @@ All engineering work in **NotOver** is decomposed into atomic, dependency-linked
 | `TASK-504` | Stage 3 | `core` | `[DONE]` | Implement `.app` Spotlight/Dock trampoline bundle generator (`AppTrampolineExporter` + `notover export-app`, `~/Applications/NotOver Games/<Title>.app`). | `TASK-503` |
 | `TASK-505` | Stage 4 | `bridges` | `[PENDING]` | **[GATE: Rung 5]** Launch Rung 1–4 games directly from native macOS `Steam.app` Play button; verify Steam Cloud saves, Achievements, Friends lobbies, and `0` orphan processes. | `TASK-503` |
 | `TASK-506` | Stage 6 | `repo` | `[DONE]` | Author `THIRD_PARTY_NOTICES.md`, zero-dependency static landing site (`docs/index.html`), and automated `.dmg` CI/release workflow (`.github/workflows/ci-release.yml`). | `TASK-504`, `TASK-505` |
+
+---
+
+## Milestone 1 & Tooling Extensions (`arm64ec-fex`, `notover_test.exe`, HIG UI, Engineering Docs)
+
+| ID | Stage | Scope | Status | Task Description & Acceptance Criteria | Depends On |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-601` | Stage 3 | `engine` | `[DONE]` | Build pure `arm64` Wine `11.23`, `FEX-darwin` (`xtajit64.dll`), and native `arm64` `DXMT v0.81` `winemetal.so` into `wine-11.23-arm64ec-fex-r1`; log stock SIP 32-bit gate in `#4` (`PR #17`). | `TASK-506` |
+| `TASK-602` | Stage 4 | `runtime` | `[DONE]` | Add `< 32 KB` `engine-recipes/probes/notover_test.c`, `SelfTestHarnessRunner`, `notover doctor --self-test`, and Advanced UI trigger (`PR #18`, closes `#14`). | `TASK-601` |
+| `TASK-603` | Stage 5 | `ui` | `[DONE]` | Revise `NotOverApp` to clean HIG **Standard Mode** default (`single Play/Stop control`), add `Settings` (`Cmd+,`) **Advanced Mode** toggle (`PR #19`, closes `#15`). | `TASK-602` |
+| `TASK-604` | Stage 1 | `docs` | `[DONE]` | Migrate project documentation to numbered `agentic-engineering-standard` suite (`documentation/01_SRS.md`..`08_DECISION_LOG.md`), update `CHANGELOG.md` and `README.md` (closes `#16`). | `TASK-603` |

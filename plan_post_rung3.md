@@ -1,6 +1,6 @@
 # NotOver — Post-Rung-3 Engineering Plan & Atomic Issue Map
 
-> **Scope & Compatibility Target:** `NotOver` targets **Linux Proton compatibility parity** on Apple Silicon (`arm64`, macOS 27+/28) with zero Linux VMs and 100% FOSS runtimes. Kernel-level anti-cheat games (Vanguard, kernel BattlEye, kernel EAC, Ricochet, GameGuard) and Intel Macs are explicit permanent Non-Goals ([documentation/PRD.md](./documentation/PRD.md)).
+> **Scope & Compatibility Target:** `NotOver` targets **Linux Proton compatibility parity** on Apple Silicon (`arm64`, macOS 27+/28) with zero Linux VMs and 100% FOSS runtimes. Kernel-level anti-cheat games (Vanguard, kernel BattlEye, kernel EAC, Ricochet, GameGuard) and Intel Macs are explicit permanent Non-Goals ([documentation/01_SRS.md](./documentation/01_SRS.md)).
 >
 > **Status:** Planning & GitHub issue atomization complete (`M1`–`M4`, Issues `#1`–`#12`). Execution is scheduled milestone by milestone.
 
