@@ -648,7 +648,17 @@ public struct PEBinaryInspector: Sendable {
             tagSet.insert(.steamstubDrm)
         }
 
-        let anticheatMarkers = ["easyanticheat", "beservice", "vgk.sys", "eaanticheat"]
+        let anticheatMarkers = [
+            "easyanticheat",
+            "beservice",
+            "vgk.sys",
+            "eaanticheat",
+            "hoyokprotect",
+            "mhypbase",
+            "mhyprot",
+            "ace-game",
+            "neacsafe"
+        ]
         let hasKernelAnticheat = normalizedPaths.contains { path in
             anticheatMarkers.contains { marker in path.contains(marker) }
         } || importedDLLs.contains { dll in

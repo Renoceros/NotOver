@@ -54,7 +54,7 @@ public struct EnvironmentSynthesizer: Sendable {
         env["WINEPREFIX"] = standardizedPrefixURL.path
         env["WINELOADER"] = resolvedEngine.wineBinaryURL.path
         env["WINESERVER"] = resolvedEngine.wineserverBinaryURL.path
-        env["WINEDEBUG"] = "-all"
+        env["WINEDEBUG"] = "-all,err+module,err+ntoskrnl"
 
         switch bottle.syncPrimitive {
         case .msync:

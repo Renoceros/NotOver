@@ -126,6 +126,12 @@ struct PEBinaryInspectorTests {
         #expect(unreal.importedGraphicsApis == [.d3d12, .dxgi])
         #expect(unreal.detectedRuntimeTags.contains(.unrealEngine))
         #expect(unreal.detectedRuntimeTags.contains(.kernelAnticheatUnsupported))
+
+        let hoyo = try inspector.inspect(
+            data: baseExe,
+            companionFileNames: ["HoYoKProtect.sys", "mhypbase.dll"]
+        )
+        #expect(hoyo.detectedRuntimeTags.contains(.kernelAnticheatUnsupported))
     }
 
     @Test("Parses Delay-Load Import Descriptors and all remaining GraphicsAPI variants")
