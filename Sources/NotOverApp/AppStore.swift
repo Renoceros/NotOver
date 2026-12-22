@@ -581,6 +581,11 @@ public final class AppStore {
             do {
                 var (bottle, _, prefixURL) = try currentBottleService.loadBottle(id: game.bottleId)
                 let exeURL = URL(fileURLWithPath: game.executablePath).standardizedFileURL
+                guard FileManager.default.fileExists(atPath: exeURL.path) else {
+                    throw NotOverError.configurationInvalid(
+                        reason: "Executable not found at '\(exeURL.path)'. If it lives on a portable SSD, connect the drive first."
+                    )
+                }
                 if (try? currentBottleService.ensureExecutableDirectoryMappedIfNeeded(
                     for: exeURL,
                     bottle: &bottle,

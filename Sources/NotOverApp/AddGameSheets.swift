@@ -234,7 +234,14 @@ struct AddLocalExecutableSheet: View {
                     .appendingPathComponent(bottle.bottleId.uuidString, isDirectory: true)
                     .appendingPathComponent("prefix", isDirectory: true)
                     .standardizedFileURL.path
-                return cleanExePath.hasPrefix(prefixPath + "/")
+                if cleanExePath.hasPrefix(prefixPath + "/") {
+                    return true
+                }
+                return bottle.driveMappings?.values.contains { mappedHost in
+                    let stdMapped = URL(fileURLWithPath: mappedHost).standardizedFileURL.path
+                    let normalized = stdMapped.hasSuffix("/") ? stdMapped : "\(stdMapped)/"
+                    return cleanExePath.hasPrefix(normalized)
+                } ?? false
             }) {
                 selectedBottleId = containingBottle.bottleId.uuidString
             }
