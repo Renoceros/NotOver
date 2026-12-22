@@ -104,10 +104,6 @@ public struct EnvironmentSynthesizer: Sendable {
             env["MTL_HUD_ENABLED"] = "1"
         }
 
-        if game.graphicsRoute.metalFxSpatialScale > 1.0 {
-            env["DXMT_METALFX_SPATIAL_SCALE"] = String(game.graphicsRoute.metalFxSpatialScale)
-        }
-
         env["WINEDLLOVERRIDES"] = Self.synthesizeDllOverrides(for: game.graphicsRoute.backend)
 
         if bottle.shaderVaultEnabled {
@@ -150,6 +146,19 @@ public struct EnvironmentSynthesizer: Sendable {
         if let gameOverrides = game.environmentOverrides {
             for (key, value) in gameOverrides {
                 env[key] = value
+            }
+        }
+
+        if game.graphicsRoute.metalFxSpatialScale > 1.0 {
+            env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] ?? "1"
+            let scaleSetting = "d3d11.metalSpatialUpscaleFactor=\(game.graphicsRoute.metalFxSpatialScale)"
+            if let existingConfig = env["DXMT_CONFIG"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !existingConfig.isEmpty {
+                if !existingConfig.contains("d3d11.metalSpatialUpscaleFactor") {
+                    env["DXMT_CONFIG"] = "\(existingConfig);\(scaleSetting)"
+                }
+            } else {
+                env["DXMT_CONFIG"] = scaleSetting
             }
         }
 

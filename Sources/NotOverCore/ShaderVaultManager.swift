@@ -39,7 +39,8 @@ public struct ShaderVaultManager: Sendable {
             "MESA_SHADER_CACHE_DIR": kosmicKrispDir.path,
             "DXVK_STATE_CACHE_PATH": dxvkDir.path,
             "VKD3D_SHADER_CACHE_PATH": vkd3dDir.path,
-            "DXMT_SHADER_CACHE_DIR": dxmtDir.path
+            "DXMT_SHADER_CACHE": "1",
+            "DXMT_SHADER_CACHE_PATH": dxmtDir.path
         ]
     }
 

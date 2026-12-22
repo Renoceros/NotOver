@@ -469,14 +469,16 @@ struct NotOverCoreTests {
             #expect(plan.environment["WINEDLLOVERRIDES"] == "mscoree,mshtml=;d3d9,d3d8=n,b")
             #expect(plan.environment["VK_ICD_FILENAMES"]?.hasSuffix("graphics/icd/kosmickrisp_icd.json") == true)
             #expect(plan.environment["MTL_HUD_ENABLED"] == "1")
-            #expect(plan.environment["DXMT_METALFX_SPATIAL_SCALE"] == "1.5")
+            #expect(plan.environment["DXMT_METALFX_SPATIAL_SWAPCHAIN"] == "1")
+            #expect(plan.environment["DXMT_CONFIG"] == "d3d11.metalSpatialUpscaleFactor=1.5")
             #expect(plan.environment["SteamAppId"] == "461040")
             #expect(plan.environment["SteamGameId"] == "461040")
             #expect(plan.environment["WINEDEBUG"] == "err+all")
             #expect(plan.environment["SHARED_KEY"] == "from_game")
             #expect(plan.environment["MESA_SHADER_CACHE_DIR"]?.contains("ShaderVault/kosmickrisp/26.3.0") == true)
             #expect(plan.environment["DXVK_STATE_CACHE_PATH"]?.contains("ShaderVault/dxvk/steam-461040") == true)
-            #expect(plan.environment["DXMT_SHADER_CACHE_DIR"]?.contains("ShaderVault/dxmt/steam-461040") == true)
+            #expect(plan.environment["DXMT_SHADER_CACHE"] == "1")
+            #expect(plan.environment["DXMT_SHADER_CACHE_PATH"]?.contains("ShaderVault/dxmt/steam-461040") == true)
             #expect(plan.environment["VKD3D_SHADER_CACHE_PATH"]?.contains("ShaderVault/vkd3d-proton/steam-461040") == true)
 
             // Verify both system32 (x64) and syswow64 (x32) DXVK DLL rules were emitted
