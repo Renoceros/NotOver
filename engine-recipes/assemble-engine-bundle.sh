@@ -15,7 +15,39 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKTREE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-ENGINE_ID="${NOTOVER_ENGINE_ID:-wine-11.21-osx64-r1}"
+ENGINE_ARCH="${NOTOVER_ENGINE_ARCH:-arm64ec}"
+DEFAULT_ENGINE_ID="wine-11.23-arm64ec-fex-r1"
+if [[ "$ENGINE_ARCH" == "osx64" ]]; then
+  DEFAULT_ENGINE_ID="wine-11.21-osx64-r1"
+fi
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --arch)
+      ENGINE_ARCH="$2"
+      if [[ "$ENGINE_ARCH" == "osx64" && -z "${NOTOVER_ENGINE_ID:-}" ]]; then
+        DEFAULT_ENGINE_ID="wine-11.21-osx64-r1"
+      elif [[ "$ENGINE_ARCH" == "arm64ec" && -z "${NOTOVER_ENGINE_ID:-}" ]]; then
+        DEFAULT_ENGINE_ID="wine-11.23-arm64ec-fex-r1"
+      fi
+      shift 2
+      ;;
+    --engine-id)
+      NOTOVER_ENGINE_ID="$2"
+      shift 2
+      ;;
+    --help|-h)
+      echo "Usage: $(basename "$0") [--arch arm64ec|osx64] [--engine-id <id>]"
+      exit 0
+      ;;
+    *)
+      echo "[FAIL] Unknown argument: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+ENGINE_ID="${NOTOVER_ENGINE_ID:-$DEFAULT_ENGINE_ID}"
 ENGINES_ROOT="${NOTOVER_ENGINES_DIR:-$HOME/Library/Application Support/NotOver/Engines}"
 CACHE_DIR="${NOTOVER_CACHE_DIR:-$HOME/Library/Caches/NotOver/Downloads}"
 ENTITLEMENTS_PLIST="$WORKTREE_ROOT/contracts/entitlements.RuntimeHost.plist"
@@ -92,12 +124,14 @@ fetch_and_verify() {
   echo "  [PASS] Downloaded and verified $fname"
 }
 
-echo "[STEP 1] Fetching and verifying upstream FOSS release archives..."
-fetch_and_verify "$WINE_ARCHIVE" "$WINE_URL" "$WINE_SHA256"
-fetch_and_verify "$FEX_ARCHIVE" "$FEX_URL" "$FEX_SHA256"
+echo "[STEP 1] Fetching and verifying upstream FOSS release archives ($ENGINE_ARCH)..."
+if [[ "$ENGINE_ARCH" == "osx64" ]]; then
+  fetch_and_verify "$WINE_ARCHIVE" "$WINE_URL" "$WINE_SHA256"
+  fetch_and_verify "$FEX_ARCHIVE" "$FEX_URL" "$FEX_SHA256"
+  fetch_and_verify "$DXMT_ARCHIVE" "$DXMT_URL" "$DXMT_SHA256"
+fi
 fetch_and_verify "$KK_ARM64_ARCHIVE" "$KK_ARM64_URL" "$KK_ARM64_SHA256"
 fetch_and_verify "$KK_X64_ARCHIVE" "$KK_X64_URL" "$KK_X64_SHA256"
-fetch_and_verify "$DXMT_ARCHIVE" "$DXMT_URL" "$DXMT_SHA256"
 fetch_and_verify "$DXVK_ARCHIVE" "$DXVK_URL" "$DXVK_SHA256"
 fetch_and_verify "$VKD3D_ARCHIVE" "$VKD3D_URL" "$VKD3D_SHA256"
 
@@ -111,30 +145,61 @@ cleanup_stage() {
 }
 trap cleanup_stage EXIT
 
-echo "[STEP 2] Extracting Wine Devel 11.21..."
-mkdir -p "$TMP_EXTRACT/wine-app"
-tar -xJf "$CACHE_DIR/$WINE_ARCHIVE" -C "$TMP_EXTRACT/wine-app"
-mv "$TMP_EXTRACT/wine-app/Wine Devel.app/Contents/Resources/wine" "$STAGE_ROOT/wine"
+if [[ "$ENGINE_ARCH" == "arm64ec" ]]; then
+  WINE_MODE="${NOTOVER_WINE_ARM64_MODE:-highmem}"
+  WINE_ARM64_DIST="${NOTOVER_WINE_ARM64_DIST:-$CACHE_DIR/wine-arm64ec-dist-$WINE_MODE}"
+  FEX_ARM64_DIST="${NOTOVER_FEX_OUT_DIR:-$CACHE_DIR/src-arm64ec/fex-out}"
+  DXMT_ARM64_DIST="${NOTOVER_DXMT_ARM64_DIR:-$CACHE_DIR/dxmt-arm64ec-0.81}"
 
-WINE_ARCHS="$(lipo -archs "$STAGE_ROOT/wine/bin/wine")"
-echo "  [INFO] Host wine loader Mach-O archs: $WINE_ARCHS"
-if [[ "$WINE_ARCHS" == *"arm64"* ]]; then
+  echo "[STEP 2] Building/staging pure arm64 Wine 11.23 ($WINE_MODE)..."
+  if [[ ! -x "$WINE_ARM64_DIST/bin/wine" ]]; then
+    "$SCRIPT_DIR/build-wine-arm64ec.sh" --mode "$WINE_MODE"
+  fi
+  cp -a "$WINE_ARM64_DIST" "$STAGE_ROOT/wine"
+
+  WINE_ARCHS="$(lipo -archs "$STAGE_ROOT/wine/bin/wine")"
+  echo "  [INFO] Host wine loader Mach-O archs: $WINE_ARCHS"
   TRANSLATION_PROFILE="arm64ec-fex"
   UNIX_LIB_REL="wine/lib/wine/aarch64-unix"
-else
-  TRANSLATION_PROFILE="x86_64-rosetta-diagnostic"
-  UNIX_LIB_REL="wine/lib/wine/x86_64-unix"
-fi
-echo "  [INFO] Selected translationProfile: $TRANSLATION_PROFILE ($UNIX_LIB_REL)"
 
-echo "[STEP 3] Staging FEX-darwin v0.1.1 ARM64EC/WoW64 translator modules..."
-mkdir -p "$TMP_EXTRACT/fex" "$STAGE_ROOT/fex"
-unzip -q "$CACHE_DIR/$FEX_ARCHIVE" -d "$TMP_EXTRACT/fex"
-cp -a "$TMP_EXTRACT/fex/dlls/xtajit64.dll" "$STAGE_ROOT/fex/xtajit64.dll"
-cp -a "$TMP_EXTRACT/fex/dlls/xtajit.dll" "$STAGE_ROOT/fex/xtajit.dll"
-cp -a "$TMP_EXTRACT/fex/build-info.json" "$STAGE_ROOT/fex/build-info.json"
-cp -a "$TMP_EXTRACT/fex/provenance.json" "$STAGE_ROOT/fex/provenance.json"
-cp -a "$TMP_EXTRACT/fex/licenses" "$STAGE_ROOT/fex/licenses"
+  echo "[STEP 3] Building/staging FEX ARM64EC/WoW64 translator DLLs + Darwin UnixLibs..."
+  if [[ ! -f "$FEX_ARM64_DIST/lib/wine/aarch64-windows/libarm64ecfex.dll" ]]; then
+    "$SCRIPT_DIR/build-fex-arm64ec.sh"
+  fi
+  mkdir -p "$STAGE_ROOT/fex" "$STAGE_ROOT/wine/lib/wine/aarch64-windows" "$STAGE_ROOT/wine/lib/wine/aarch64-unix"
+  cp -a "$FEX_ARM64_DIST/lib/wine/aarch64-windows/libarm64ecfex.dll" "$STAGE_ROOT/fex/xtajit64.dll"
+  cp -a "$FEX_ARM64_DIST/lib/wine/aarch64-windows/libwow64fex.dll" "$STAGE_ROOT/fex/xtajit.dll"
+  cp -a "$FEX_ARM64_DIST/lib/wine/aarch64-windows/libarm64ecfex.dll" "$STAGE_ROOT/wine/lib/wine/aarch64-windows/libarm64ecfex.dll"
+  cp -a "$FEX_ARM64_DIST/lib/wine/aarch64-windows/libwow64fex.dll" "$STAGE_ROOT/wine/lib/wine/aarch64-windows/libwow64fex.dll"
+  cp -a "$FEX_ARM64_DIST/lib/wine/aarch64-windows/libarm64ecfex.dll" "$STAGE_ROOT/wine/lib/wine/aarch64-windows/xtajit64.dll"
+  cp -a "$FEX_ARM64_DIST/lib/wine/aarch64-windows/libwow64fex.dll" "$STAGE_ROOT/wine/lib/wine/aarch64-windows/xtajit.dll"
+  cp -a "$FEX_ARM64_DIST/lib/wine/aarch64-unix/"lib*fex.so "$STAGE_ROOT/wine/lib/wine/aarch64-unix/"
+else
+  echo "[STEP 2] Extracting Wine Devel 11.21..."
+  mkdir -p "$TMP_EXTRACT/wine-app"
+  tar -xJf "$CACHE_DIR/$WINE_ARCHIVE" -C "$TMP_EXTRACT/wine-app"
+  mv "$TMP_EXTRACT/wine-app/Wine Devel.app/Contents/Resources/wine" "$STAGE_ROOT/wine"
+
+  WINE_ARCHS="$(lipo -archs "$STAGE_ROOT/wine/bin/wine")"
+  echo "  [INFO] Host wine loader Mach-O archs: $WINE_ARCHS"
+  if [[ "$WINE_ARCHS" == *"arm64"* ]]; then
+    TRANSLATION_PROFILE="arm64ec-fex"
+    UNIX_LIB_REL="wine/lib/wine/aarch64-unix"
+  else
+    TRANSLATION_PROFILE="x86_64-rosetta-diagnostic"
+    UNIX_LIB_REL="wine/lib/wine/x86_64-unix"
+  fi
+  echo "  [INFO] Selected translationProfile: $TRANSLATION_PROFILE ($UNIX_LIB_REL)"
+
+  echo "[STEP 3] Staging FEX-darwin v0.1.1 ARM64EC/WoW64 translator modules..."
+  mkdir -p "$TMP_EXTRACT/fex" "$STAGE_ROOT/fex"
+  unzip -q "$CACHE_DIR/$FEX_ARCHIVE" -d "$TMP_EXTRACT/fex"
+  cp -a "$TMP_EXTRACT/fex/dlls/xtajit64.dll" "$STAGE_ROOT/fex/xtajit64.dll"
+  cp -a "$TMP_EXTRACT/fex/dlls/xtajit.dll" "$STAGE_ROOT/fex/xtajit.dll"
+  cp -a "$TMP_EXTRACT/fex/build-info.json" "$STAGE_ROOT/fex/build-info.json"
+  cp -a "$TMP_EXTRACT/fex/provenance.json" "$STAGE_ROOT/fex/provenance.json"
+  cp -a "$TMP_EXTRACT/fex/licenses" "$STAGE_ROOT/fex/licenses"
+fi
 
 echo "[STEP 4] Building & staging universal (arm64 + x86_64) Mesa KosmicKrisp Vulkan 1.4 driver..."
 "$SCRIPT_DIR/build-kosmickrisp.sh"
@@ -146,28 +211,52 @@ cp -a "$KK_BUILT_DIR/kosmickrisp_mesa_icd.json" "$STAGE_ROOT/graphics/kosmickris
 cp -a "$TMP_EXTRACT/kk-arm64/00-kk-defaults.conf" "$STAGE_ROOT/graphics/kosmickrisp/00-kk-defaults.conf"
 echo "  [PASS] Universal libvulkan_kosmickrisp.dylib archs: $(lipo -archs "$STAGE_ROOT/graphics/kosmickrisp/libvulkan_kosmickrisp.dylib")"
 
-echo "[STEP 5] Building DXMT-enabled winemac.so & staging DXMT v0.80 (1-hop Direct3D 10/11 -> Metal 4)..."
-"$SCRIPT_DIR/build-winemac-dxmt.sh"
-cp -a "$CACHE_DIR/winemac-dxmt-11.21/winemac.so" "$STAGE_ROOT/wine/lib/wine/x86_64-unix/winemac.so"
-
-mkdir -p "$STAGE_ROOT/graphics/dxmt" "$STAGE_ROOT/graphics/wined3d-stock/x86_64-windows" "$STAGE_ROOT/graphics/wined3d-stock/i386-windows"
-tar -xzf "$CACHE_DIR/$DXMT_ARCHIVE" -C "$STAGE_ROOT/graphics/dxmt" --strip-components=1
-
-# Preserve stock WineD3D D3D10/D3D11/DXGI builtin DLLs and install DXMT builtin modules into wine/lib/wine
-for dll in d3d10core.dll d3d11.dll dxgi.dll; do
-  cp -a "$STAGE_ROOT/wine/lib/wine/x86_64-windows/$dll" "$STAGE_ROOT/graphics/wined3d-stock/x86_64-windows/$dll"
-  cp -a "$STAGE_ROOT/wine/lib/wine/i386-windows/$dll" "$STAGE_ROOT/graphics/wined3d-stock/i386-windows/$dll"
-  cp -a "$STAGE_ROOT/graphics/dxmt/x86_64-windows/$dll" "$STAGE_ROOT/wine/lib/wine/x86_64-windows/$dll"
-  cp -a "$STAGE_ROOT/graphics/dxmt/i386-windows/$dll" "$STAGE_ROOT/wine/lib/wine/i386-windows/$dll"
-done
-cp -a "$STAGE_ROOT/graphics/dxmt/x86_64-unix/winemetal.so" "$STAGE_ROOT/wine/lib/wine/x86_64-unix/winemetal.so"
-cp -a "$STAGE_ROOT/graphics/dxmt/x86_64-windows/winemetal.dll" "$STAGE_ROOT/wine/lib/wine/x86_64-windows/winemetal.dll"
-cp -a "$STAGE_ROOT/graphics/dxmt/i386-windows/winemetal.dll" "$STAGE_ROOT/wine/lib/wine/i386-windows/winemetal.dll"
-for opt_dll in nvapi64.dll nvngx.dll; do
-  if [[ -f "$STAGE_ROOT/graphics/dxmt/x86_64-windows/$opt_dll" ]]; then
-    cp -a "$STAGE_ROOT/graphics/dxmt/x86_64-windows/$opt_dll" "$STAGE_ROOT/wine/lib/wine/x86_64-windows/$opt_dll"
+if [[ "$ENGINE_ARCH" == "arm64ec" ]]; then
+  echo "[STEP 5] Staging DXMT v0.81 (native arm64 winemetal.so + aarch64/i386 builtins)..."
+  if [[ ! -f "$DXMT_ARM64_DIST/aarch64-unix/winemetal.so" ]]; then
+    "$SCRIPT_DIR/build-dxmt-arm64ec.sh"
   fi
-done
+  mkdir -p "$STAGE_ROOT/graphics/dxmt" "$STAGE_ROOT/graphics/wined3d-stock/aarch64-windows" "$STAGE_ROOT/graphics/wined3d-stock/i386-windows"
+  cp -a "$DXMT_ARM64_DIST/." "$STAGE_ROOT/graphics/dxmt/"
+
+  for dll in d3d10core.dll d3d11.dll dxgi.dll; do
+    cp -a "$STAGE_ROOT/wine/lib/wine/aarch64-windows/$dll" "$STAGE_ROOT/graphics/wined3d-stock/aarch64-windows/$dll"
+    cp -a "$STAGE_ROOT/wine/lib/wine/i386-windows/$dll" "$STAGE_ROOT/graphics/wined3d-stock/i386-windows/$dll"
+    cp -a "$STAGE_ROOT/graphics/dxmt/aarch64-windows/$dll" "$STAGE_ROOT/wine/lib/wine/aarch64-windows/$dll"
+    cp -a "$STAGE_ROOT/graphics/dxmt/i386-windows/$dll" "$STAGE_ROOT/wine/lib/wine/i386-windows/$dll"
+  done
+  cp -a "$STAGE_ROOT/graphics/dxmt/aarch64-unix/winemetal.so" "$STAGE_ROOT/wine/lib/wine/aarch64-unix/winemetal.so"
+  cp -a "$STAGE_ROOT/graphics/dxmt/aarch64-windows/winemetal.dll" "$STAGE_ROOT/wine/lib/wine/aarch64-windows/winemetal.dll"
+  cp -a "$STAGE_ROOT/graphics/dxmt/i386-windows/winemetal.dll" "$STAGE_ROOT/wine/lib/wine/i386-windows/winemetal.dll"
+  for opt_dll in nvapi64.dll nvngx.dll; do
+    if [[ -f "$STAGE_ROOT/graphics/dxmt/aarch64-windows/$opt_dll" ]]; then
+      cp -a "$STAGE_ROOT/graphics/dxmt/aarch64-windows/$opt_dll" "$STAGE_ROOT/wine/lib/wine/aarch64-windows/$opt_dll"
+    fi
+  done
+else
+  echo "[STEP 5] Building DXMT-enabled winemac.so & staging DXMT v0.80 (1-hop Direct3D 10/11 -> Metal 4)..."
+  "$SCRIPT_DIR/build-winemac-dxmt.sh"
+  cp -a "$CACHE_DIR/winemac-dxmt-11.21/winemac.so" "$STAGE_ROOT/wine/lib/wine/x86_64-unix/winemac.so"
+
+  mkdir -p "$STAGE_ROOT/graphics/dxmt" "$STAGE_ROOT/graphics/wined3d-stock/x86_64-windows" "$STAGE_ROOT/graphics/wined3d-stock/i386-windows"
+  tar -xzf "$CACHE_DIR/$DXMT_ARCHIVE" -C "$STAGE_ROOT/graphics/dxmt" --strip-components=1
+
+  # Preserve stock WineD3D D3D10/D3D11/DXGI builtin DLLs and install DXMT builtin modules into wine/lib/wine
+  for dll in d3d10core.dll d3d11.dll dxgi.dll; do
+    cp -a "$STAGE_ROOT/wine/lib/wine/x86_64-windows/$dll" "$STAGE_ROOT/graphics/wined3d-stock/x86_64-windows/$dll"
+    cp -a "$STAGE_ROOT/wine/lib/wine/i386-windows/$dll" "$STAGE_ROOT/graphics/wined3d-stock/i386-windows/$dll"
+    cp -a "$STAGE_ROOT/graphics/dxmt/x86_64-windows/$dll" "$STAGE_ROOT/wine/lib/wine/x86_64-windows/$dll"
+    cp -a "$STAGE_ROOT/graphics/dxmt/i386-windows/$dll" "$STAGE_ROOT/wine/lib/wine/i386-windows/$dll"
+  done
+  cp -a "$STAGE_ROOT/graphics/dxmt/x86_64-unix/winemetal.so" "$STAGE_ROOT/wine/lib/wine/x86_64-unix/winemetal.so"
+  cp -a "$STAGE_ROOT/graphics/dxmt/x86_64-windows/winemetal.dll" "$STAGE_ROOT/wine/lib/wine/x86_64-windows/winemetal.dll"
+  cp -a "$STAGE_ROOT/graphics/dxmt/i386-windows/winemetal.dll" "$STAGE_ROOT/wine/lib/wine/i386-windows/winemetal.dll"
+  for opt_dll in nvapi64.dll nvngx.dll; do
+    if [[ -f "$STAGE_ROOT/graphics/dxmt/x86_64-windows/$opt_dll" ]]; then
+      cp -a "$STAGE_ROOT/graphics/dxmt/x86_64-windows/$opt_dll" "$STAGE_ROOT/wine/lib/wine/x86_64-windows/$opt_dll"
+    fi
+  done
+fi
 
 echo "[STEP 6] Staging DXVK v3.2 (Direct3D 8/9 -> Vulkan) and vkd3d-proton v3.1 (Direct3D 12 -> Vulkan 1.4)..."
 mkdir -p "$STAGE_ROOT/graphics/dxvk" "$STAGE_ROOT/graphics/vkd3d-proton"
@@ -245,7 +334,7 @@ for real_path, leaves in sorted(requested_by_real.items()):
 print(f"  [PASS] Normalized LC_ID_DYLIB SONAMEs on {updated} bundled dylibs for Hardened Runtime.")
 PY
 
-# Sign all non-symlink Mach-O shared libraries outside nested framework bundles
+# Sign all non-symlink Mach-O shared libraries outside nested framework/app bundles
 while IFS= read -r -d '' lib_file; do
   codesign --force --sign - --timestamp=none "$lib_file"
 done < <(find "$STAGE_ROOT" -type f \( -name "*.dylib" -o -name "*.so" \) ! -path "*/GStreamer.framework/*" -print0)
@@ -257,17 +346,24 @@ if [[ -d "$STAGE_ROOT/wine/lib/GStreamer.framework" ]]; then
 fi
 
 # Sign host Wine executables with Hardened Runtime + JIT/unsigned-exec/disable-library-validation entitlements
+# Notice wine/lib/wine/aarch64-unix/wine is a symlink to wine.app/Contents/MacOS/wine on arm64ec builds
+# and already carries the loader bundle signature from build-wine-arm64ec.sh.
 for host_loader in \
   "$STAGE_ROOT/wine/bin/wine" \
   "$STAGE_ROOT/wine/bin/wineserver" \
   "$STAGE_ROOT/wine/lib/wine/x86_64-unix/wine" \
-  "$STAGE_ROOT/wine/lib/wine/aarch64-unix/wine" \
   "$STAGE_ROOT/wine/bin/wine-preloader"
 do
   if [[ -f "$host_loader" && ! -L "$host_loader" ]]; then
-    codesign --force --sign - --options runtime --timestamp=none \
-      --entitlements "$ENTITLEMENTS_PLIST" \
-      "$host_loader"
+    if [[ "$ENGINE_ARCH" == "arm64ec" && -z "${NOTOVER_LOADER_PROFILE:-}" ]]; then
+      codesign --force --sign - --timestamp=none \
+        --entitlements "$ENTITLEMENTS_PLIST" \
+        "$host_loader"
+    else
+      codesign --force --sign - --options runtime --timestamp=none \
+        --entitlements "$ENTITLEMENTS_PLIST" \
+        "$host_loader"
+    fi
     echo "  [PASS] Signed host loader: ${host_loader#$STAGE_ROOT/}"
   fi
 done
@@ -299,7 +395,15 @@ env -i \
   "$FINAL_BUNDLE_DIR/wine/bin/wineserver" -w
 
 # Stage winemetal.dll into Golden Template Prefix system32 & syswow64 per 3Shain/dxmt builtin contract
-cp -cf "$FINAL_BUNDLE_DIR/graphics/dxmt/x86_64-windows/winemetal.dll" "$TEMPLATE_PREFIX/drive_c/windows/system32/winemetal.dll"
+if [[ "$ENGINE_ARCH" == "arm64ec" ]]; then
+  cp -cf "$FINAL_BUNDLE_DIR/graphics/dxmt/aarch64-windows/winemetal.dll" "$TEMPLATE_PREFIX/drive_c/windows/system32/winemetal.dll"
+  if [[ -f "$FINAL_BUNDLE_DIR/wine/lib/wine/aarch64-windows/xtajit64.dll" ]]; then
+    cp -cf "$FINAL_BUNDLE_DIR/wine/lib/wine/aarch64-windows/xtajit64.dll" "$TEMPLATE_PREFIX/drive_c/windows/system32/xtajit64.dll"
+    cp -cf "$FINAL_BUNDLE_DIR/wine/lib/wine/aarch64-windows/xtajit.dll" "$TEMPLATE_PREFIX/drive_c/windows/system32/xtajit.dll" 2>/dev/null || true
+  fi
+else
+  cp -cf "$FINAL_BUNDLE_DIR/graphics/dxmt/x86_64-windows/winemetal.dll" "$TEMPLATE_PREFIX/drive_c/windows/system32/winemetal.dll"
+fi
 if [[ -d "$TEMPLATE_PREFIX/drive_c/windows/syswow64" ]]; then
   cp -cf "$FINAL_BUNDLE_DIR/graphics/dxmt/i386-windows/winemetal.dll" "$TEMPLATE_PREFIX/drive_c/windows/syswow64/winemetal.dll"
 fi
@@ -380,7 +484,7 @@ PY
 )"
 
 python3 - "$FINAL_BUNDLE_DIR/manifest.json" "$MANIFEST_SCHEMA" \
-  "$ENGINE_ID" "$BUILD_DATE_UTC" "$TRANSLATION_PROFILE" "$RECIPE_COMMIT" "$BUNDLE_SHA256" "$UNIX_LIB_REL" <<'PY'
+  "$ENGINE_ID" "$BUILD_DATE_UTC" "$TRANSLATION_PROFILE" "$RECIPE_COMMIT" "$BUNDLE_SHA256" "$UNIX_LIB_REL" "$ENGINE_ARCH" <<'PY'
 import json
 import pathlib
 import re
@@ -395,13 +499,71 @@ import sys
     recipe_commit,
     bundle_sha256,
     unix_lib_rel,
-) = sys.argv[1:9]
+    engine_arch,
+) = sys.argv[1:10]
+
+if engine_arch == "arm64ec":
+    wine_desc = {
+        "name": "Wine (ARM64EC + FEX)",
+        "version": "11.23",
+        "spdxLicense": "LGPL-2.1-or-later",
+        "upstreamRepo": "https://gitlab.winehq.org/wine/wine",
+        "commitOrTag": "6a4bd25bb98dd0a840bef4a5ee8e8f4e07f3a987",
+        "peArch": "arm64ec",
+    }
+    cpu_desc = {
+        "name": "FEX-Emu",
+        "version": "2611",
+        "spdxLicense": "MIT",
+        "upstreamRepo": "https://github.com/FEX-Emu/FEX",
+        "commitOrTag": "4f9c1f1e36443d22d7655477e34f51b95b685bf1",
+        "peArch": "arm64ec",
+    }
+    dxmt_desc = {
+        "name": "DXMT",
+        "version": "0.81",
+        "spdxLicense": "MIT",
+        "upstreamRepo": "https://github.com/3Shain/dxmt",
+        "commitOrTag": "v0.81",
+        "peArch": "arm64ec",
+    }
+    display_name = "NotOver FOSS Engine (ARM64 Wine 11.23 + FEX + DXMT 0.81 + KosmicKrisp)"
+    bundle_version = "11.23.0-r1"
+    source_url = "https://gitlab.winehq.org/wine/wine/-/commit/6a4bd25bb98dd0a840bef4a5ee8e8f4e07f3a987"
+else:
+    wine_desc = {
+        "name": "Wine Devel",
+        "version": "11.21",
+        "spdxLicense": "LGPL-2.1-or-later",
+        "upstreamRepo": "https://github.com/Gcenx/macOS_Wine_builds",
+        "commitOrTag": "11.21",
+        "peArch": "x86_64",
+    }
+    cpu_desc = {
+        "name": "FEX-darwin",
+        "version": "0.1.1",
+        "spdxLicense": "MIT",
+        "upstreamRepo": "https://github.com/dbc-hbin/FEX-darwin",
+        "commitOrTag": "v0.1.1",
+        "peArch": "arm64ec",
+    }
+    dxmt_desc = {
+        "name": "DXMT",
+        "version": "0.80",
+        "spdxLicense": "MIT",
+        "upstreamRepo": "https://github.com/3Shain/dxmt",
+        "commitOrTag": "v0.80",
+        "peArch": "x86_64",
+    }
+    display_name = "NotOver FOSS Engine (Wine 11.21 + DXMT 0.80 + KosmicKrisp + DXVK 3.2)"
+    bundle_version = "11.21.0-r1"
+    source_url = "https://github.com/Gcenx/macOS_Wine_builds/releases/tag/11.21"
 
 manifest = {
     "schemaVersion": "1.0.0",
     "engineId": engine_id,
-    "displayName": "NotOver FOSS Engine (Wine 11.21 + DXMT 0.80 + KosmicKrisp + DXVK 3.2)",
-    "version": "11.21.0-r1",
+    "displayName": display_name,
+    "version": bundle_version,
     "buildDateUtc": build_date_utc,
     "hostPlatform": {
         "os": "macos",
@@ -414,25 +576,11 @@ manifest = {
         "fossOnlyVerified": True,
         "builderRecipeCommit": recipe_commit,
         "archiveSha256": bundle_sha256,
-        "sourceReleaseUrl": "https://github.com/Gcenx/macOS_Wine_builds/releases/tag/11.21",
+        "sourceReleaseUrl": source_url,
     },
     "components": {
-        "wine": {
-            "name": "Wine Devel",
-            "version": "11.21",
-            "spdxLicense": "LGPL-2.1-or-later",
-            "upstreamRepo": "https://github.com/Gcenx/macOS_Wine_builds",
-            "commitOrTag": "11.21",
-            "peArch": "x86_64",
-        },
-        "cpuTranslator": {
-            "name": "FEX-darwin",
-            "version": "0.1.1",
-            "spdxLicense": "MIT",
-            "upstreamRepo": "https://github.com/dbc-hbin/FEX-darwin",
-            "commitOrTag": "v0.1.1",
-            "peArch": "arm64ec",
-        },
+        "wine": wine_desc,
+        "cpuTranslator": cpu_desc,
         "vulkanDriver": {
             "name": "Mesa KosmicKrisp",
             "version": "26.2.0",
@@ -442,14 +590,7 @@ manifest = {
             "peArch": "macho-arm64",
         },
         "graphicsTranslators": {
-            "dxmt": {
-                "name": "DXMT",
-                "version": "0.80",
-                "spdxLicense": "MIT",
-                "upstreamRepo": "https://github.com/3Shain/dxmt",
-                "commitOrTag": "v0.80",
-                "peArch": "x86_64",
-            },
+            "dxmt": dxmt_desc,
             "dxvk": {
                 "name": "DXVK",
                 "version": "3.2",
@@ -502,6 +643,10 @@ assert re.match(schema["properties"]["provenance"]["properties"]["archiveSha256"
 assert manifest["translationProfile"] in schema["properties"]["translationProfile"]["enum"]
 
 bundle_root = pathlib.Path(manifest_out).parent
+if (bundle_root / "wine/share/vulkan/icd.d/MoltenVK_icd.json").exists():
+    manifest["paths"]["moltenVkFallbackIcdJson"] = "wine/share/vulkan/icd.d/MoltenVK_icd.json"
+else:
+    manifest["paths"].pop("moltenVkFallbackIcdJson", None)
 for key, rel_val in manifest["paths"].items():
     resolved = bundle_root / rel_val
     assert resolved.exists(), f"Manifest path '{key}' -> '{rel_val}' does not exist at {resolved}"

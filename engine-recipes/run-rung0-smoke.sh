@@ -13,8 +13,14 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-ENGINE_ID="${NOTOVER_ENGINE_ID:-wine-11.21-osx64-r1}"
 APP_SUPPORT_DIR="${NOTOVER_APP_SUPPORT_DIR:-$HOME/Library/Application Support/NotOver}"
+if [[ -n "${NOTOVER_ENGINE_ID:-}" ]]; then
+  ENGINE_ID="$NOTOVER_ENGINE_ID"
+elif [[ -f "$APP_SUPPORT_DIR/Engines/wine-11.23-arm64ec-fex-r1/manifest.json" ]]; then
+  ENGINE_ID="wine-11.23-arm64ec-fex-r1"
+else
+  ENGINE_ID="wine-11.21-osx64-r1"
+fi
 ENGINE_DIR="$APP_SUPPORT_DIR/Engines/$ENGINE_ID"
 PROBES_DIR="${NOTOVER_PROBES_DIR:-$APP_SUPPORT_DIR/Probes}"
 BOTTLES_DIR="$APP_SUPPORT_DIR/Bottles"
@@ -122,7 +128,7 @@ run_probe() {
   local start_ms end_ms elapsed_ms rc
   start_ms="$(now_ms)"
   set +e
-  env -i \
+  perl -e 'alarm 45; exec @ARGV' env -i \
     HOME="$HOME" \
     USER="${USER:-$(id -un)}" \
     TMPDIR="${TMPDIR:-/tmp}" \
@@ -154,23 +160,56 @@ run_probe() {
   LAST_PROBE_MS="$elapsed_ms"
 }
 
+# Pre-warm wineserver & prefix once before timing Rung 0 probes.
+perl -e 'alarm 45; exec @ARGV' env -i \
+  HOME="$HOME" \
+  USER="${USER:-$(id -un)}" \
+  TMPDIR="${TMPDIR:-/tmp}" \
+  PATH="$ENGINE_DIR/wine/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+  WINEPREFIX="$TEST_BOTTLE" \
+  WINEDLLOVERRIDES="mscoree,mshtml=" \
+  WINEDEBUG="-all" \
+  "$ENGINE_DIR/wine/bin/wineboot" -u >/dev/null 2>&1 || true
+
+SUPPORTS_WOW64_32=1
+LOADER_BUNDLE="$ENGINE_DIR/wine/lib/wine/aarch64-unix/wine.app"
+if [[ -d "$LOADER_BUNDLE" ]]; then
+  if ! codesign -d --entitlements - --xml "$LOADER_BUNDLE" 2>/dev/null | grep -q "cross-architecture-support"; then
+    SUPPORTS_WOW64_32=0
+    echo "  [INFO] Loader runs in highmem 16 KB mode (no cross-architecture-support profile); skipping 32-bit WoW64 probes."
+  fi
+fi
+
 LAST_PROBE_MS=0
 
-run_probe "1/4 pe_exit64.exe (PE32+ x86_64)" \
+run_probe "1/8 pe_exit64.exe (PE32+ x86_64)" \
   "G:\\pe_exit64.exe" \
   "[PASS] pe_exit" \
   "$LOGS_DIR/pe_exit64.log" \
   WINEDLLOVERRIDES="mscoree,mshtml="
 PE64_MS="$LAST_PROBE_MS"
 
-run_probe "2/4 pe_exit32.exe (PE32 i686 WoW64)" \
-  "G:\\pe_exit32.exe" \
-  "[PASS] pe_exit" \
-  "$LOGS_DIR/pe_exit32.log" \
-  WINEDLLOVERRIDES="mscoree,mshtml="
-PE32_MS="$LAST_PROBE_MS"
+PE32_MS="skipped"
+WOW64_SEH_MS="skipped"
+if [[ "$SUPPORTS_WOW64_32" -eq 1 ]]; then
+  run_probe "2/8 pe_exit32.exe (PE32 i686 WoW64)" \
+    "G:\\pe_exit32.exe" \
+    "[PASS] pe_exit" \
+    "$LOGS_DIR/pe_exit32.log" \
+    WINEDLLOVERRIDES="mscoree,mshtml="
+  PE32_MS="$LAST_PROBE_MS"
 
-run_probe "3/4 d3d9_smoke.exe (DXVK 3.2 + KosmicKrisp Vulkan 1.4 -> Metal 4)" \
+  if [[ -f "$PROBES_DIR/wow64_seh_smoke32.exe" ]]; then
+    run_probe "2b/8 wow64_seh_smoke32.exe (WoW64 i386 VEH + PAGE_GUARD)" \
+      "G:\\wow64_seh_smoke32.exe" \
+      "[PASS] wow64_seh_smoke32" \
+      "$LOGS_DIR/wow64_seh_smoke32.log" \
+      WINEDLLOVERRIDES="mscoree,mshtml="
+    WOW64_SEH_MS="$LAST_PROBE_MS"
+  fi
+fi
+
+run_probe "3/8 d3d9_smoke.exe (DXVK 3.2 + KosmicKrisp Vulkan 1.4 -> Metal 4)" \
   "G:\\d3d9_smoke.exe" \
   "[PASS] d3d9_smoke presented 30 frames" \
   "$LOGS_DIR/d3d9_smoke.log" \
@@ -181,34 +220,37 @@ run_probe "3/4 d3d9_smoke.exe (DXVK 3.2 + KosmicKrisp Vulkan 1.4 -> Metal 4)" \
   MESA_SHADER_CACHE_DIR="$SHADER_VAULT_DIR/kosmickrisp"
 D3D9_MS="$LAST_PROBE_MS"
 
-run_probe "4/6 d3d9_smoke32.exe (WoW64 i386 DXVK 3.2 + KosmicKrisp -> Metal 4)" \
-  "G:\\d3d9_smoke32.exe" \
-  "[PASS] d3d9_smoke presented 30 frames" \
-  "$LOGS_DIR/d3d9_smoke32.log" \
-  WINEDLLOVERRIDES="mscoree,mshtml=;d3d9=n,b" \
-  VK_ICD_FILENAMES="$VULKAN_ICD_JSON" \
-  DXVK_LOG_LEVEL="info" \
-  DXVK_STATE_CACHE_PATH="$SHADER_VAULT_DIR/dxvk" \
-  MESA_SHADER_CACHE_DIR="$SHADER_VAULT_DIR/kosmickrisp"
-D3D9_32_MS="$LAST_PROBE_MS"
+D3D9_32_MS="skipped"
+if [[ "$SUPPORTS_WOW64_32" -eq 1 ]]; then
+  run_probe "4/8 d3d9_smoke32.exe (WoW64 i386 DXVK 3.2 + KosmicKrisp -> Metal 4)" \
+    "G:\\d3d9_smoke32.exe" \
+    "[PASS] d3d9_smoke presented 30 frames" \
+    "$LOGS_DIR/d3d9_smoke32.log" \
+    WINEDLLOVERRIDES="mscoree,mshtml=;d3d9=n,b" \
+    VK_ICD_FILENAMES="$VULKAN_ICD_JSON" \
+    DXVK_LOG_LEVEL="info" \
+    DXVK_STATE_CACHE_PATH="$SHADER_VAULT_DIR/dxvk" \
+    MESA_SHADER_CACHE_DIR="$SHADER_VAULT_DIR/kosmickrisp"
+  D3D9_32_MS="$LAST_PROBE_MS"
+fi
 
-run_probe "5/6 opengl_smoke.exe (x86_64 OpenGL WGL)" \
+run_probe "5/8 opengl_smoke.exe (x86_64 OpenGL WGL)" \
   "G:\\opengl_smoke.exe" \
   "[PASS] opengl_smoke presented 30 frames" \
   "$LOGS_DIR/opengl_smoke.log" \
   WINEDLLOVERRIDES="mscoree,mshtml="
 OPENGL_MS="$LAST_PROBE_MS"
 
-run_probe "6/7 d3d11_smoke.exe (DXMT 0.80 1-Hop -> Metal 4)" \
+run_probe "6/8 d3d11_smoke.exe (DXMT 1-Hop -> Metal 4)" \
   "G:\\d3d11_smoke.exe" \
   "[PASS] d3d11_smoke presented 30 frames" \
   "$LOGS_DIR/d3d11_smoke.log" \
-  WINEDLLOVERRIDES="mscoree,mshtml=;d3d11,d3d10core,dxgi=n,b" \
+  WINEDLLOVERRIDES="mscoree,mshtml=;d3d11,d3d10core,dxgi,winemetal=b,n" \
   DXMT_LOG_LEVEL="info"
 D3D11_MS="$LAST_PROBE_MS"
 
 GST_FRAMEWORK="$ENGINE_DIR/wine/lib/GStreamer.framework/Versions/1.0"
-run_probe "7/7 mfplat_gc_smoke.exe (MFPlat GStreamer + XInput + Boehm GC)" \
+run_probe "7/8 mfplat_gc_smoke.exe (MFPlat + XInput + Boehm GC)" \
   "G:\\mfplat_gc_smoke.exe" \
   "NOTOVER_MFPLAT_GC_SMOKE_PASS" \
   "$LOGS_DIR/mfplat_gc_smoke.log" \

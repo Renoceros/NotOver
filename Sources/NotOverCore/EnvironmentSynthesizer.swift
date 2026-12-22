@@ -284,12 +284,13 @@ public struct EnvironmentSynthesizer: Sendable {
 
         switch backend {
         case .dxmtD3d11:
-            // DXMT builtin DLLs are installed directly into wine/lib/wine/{x86_64-windows,i386-windows}
+            // DXMT builtin DLLs are installed directly into wine/lib/wine/{aarch64,x86_64,i386}-windows
             // by assemble-engine-bundle.sh and resolved via Wine's builtin search path (d3d11,...=b,n).
             // Only stage into system32/syswow64 when an engine ships native-only x64/x32 overrides.
             guard let dllRootURL = resolvedEngine.dxmtDllDirURL else { return [] }
             let fm = FileManager.default
-            if fm.fileExists(atPath: dllRootURL.appendingPathComponent("x86_64-windows").path) {
+            if fm.fileExists(atPath: dllRootURL.appendingPathComponent("aarch64-windows").path)
+                || fm.fileExists(atPath: dllRootURL.appendingPathComponent("x86_64-windows").path) {
                 return []
             }
             sourceDirURL = dllRootURL
