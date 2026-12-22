@@ -53,6 +53,12 @@ if [[ -f "$STEAM_SHIM_SRC/x64/steam.exe" ]]; then
   cp "$STEAM_SHIM_SRC/x64/steam.exe" "$RESOURCES_DIR/SteamShim/x64/steam.exe"
 fi
 
+PROBES_SRC="${NOTOVER_HOME:-$HOME/Library/Application Support/NotOver}/Probes"
+if [[ -f "$PROBES_SRC/notover_test.exe" ]]; then
+  mkdir -p "$RESOURCES_DIR/Probes"
+  cp "$PROBES_SRC/notover_test.exe" "$RESOURCES_DIR/Probes/notover_test.exe"
+fi
+
 ICON_BUNDLE="$REPO_ROOT/Sources/NotOverApp/Resources/AppIcon.icon"
 XCASSETS_DIR="$REPO_ROOT/Sources/NotOverApp/Resources/Assets.xcassets"
 if [[ -d "$ICON_BUNDLE" ]] && xcrun --find actool >/dev/null 2>&1; then

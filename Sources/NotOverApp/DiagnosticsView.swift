@@ -98,6 +98,14 @@ struct DiagnosticsView: View {
                     }
                     .controlSize(.small)
                     .help("Pick a Windows executable in Finder to inspect its PE imports and runtime tags")
+
+                    Button("Run test.exe Self-Test") {
+                        store.runSelfTestHarness()
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(store.isBusy || store.engines.isEmpty)
+                    .help("Execute notover_test.exe in an isolated temporary bottle to verify DXMT, windowing, drive quarantine, and clean reap")
                 }
 
                 if let meta = inspectedMeta {

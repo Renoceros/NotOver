@@ -92,14 +92,27 @@ echo "[BUILD 8/9] Compiling mfplat_gc_smoke.exe (PE32+ x86_64 MFPlat + XInput + 
   -o "$PROBES_OUT_DIR/mfplat_gc_smoke.exe"
 "$STRIP_BIN" "$PROBES_OUT_DIR/mfplat_gc_smoke.exe"
 
-echo "[BUILD 9/9] Compiling wow64_seh_smoke32.exe (PE32 i686 WoW64 VEH + PAGE_GUARD)..."
+echo "[BUILD 9/10] Compiling wow64_seh_smoke32.exe (PE32 i686 WoW64 VEH + PAGE_GUARD)..."
 "$CC_X86" "${COMMON_CFLAGS[@]}" \
   "$PROBES_SRC_DIR/wow64_seh_smoke32.c" \
   -o "$PROBES_OUT_DIR/wow64_seh_smoke32.exe"
 "$STRIP_BIN" "$PROBES_OUT_DIR/wow64_seh_smoke32.exe"
 
+echo "[BUILD 10/10] Compiling notover_test.exe (PE32+ x86_64 <32 KB Verification Harness)..."
+"$CC_X64" -Os -Wall -Wextra -Werror -fno-ident -Wl,--gc-sections \
+  "$PROBES_SRC_DIR/notover_test.c" \
+  -ld3d11 -ldxgi -luuid -lgdi32 -luser32 \
+  -o "$PROBES_OUT_DIR/notover_test.exe"
+"$STRIP_BIN" "$PROBES_OUT_DIR/notover_test.exe"
+TEST_EXE_BYTES="$(wc -c < "$PROBES_OUT_DIR/notover_test.exe" | tr -d '[:space:]')"
+if [[ "$TEST_EXE_BYTES" -ge 32768 ]]; then
+  echo "[FAIL] notover_test.exe exceeds 32 KB ceiling (${TEST_EXE_BYTES} bytes)" >&2
+  exit 1
+fi
+echo "  [PASS] notover_test.exe size verified: ${TEST_EXE_BYTES} bytes (< 32768)"
+
 echo "[VERIFY] Inspecting compiled PE probe headers and SHA-256 digests..."
-for exe in pe_exit64.exe pe_exit32.exe d3d9_smoke.exe d3d9_smoke32.exe opengl_smoke.exe d3d11_smoke.exe d3d12_smoke.exe mfplat_gc_smoke.exe wow64_seh_smoke32.exe; do
+for exe in pe_exit64.exe pe_exit32.exe d3d9_smoke.exe d3d9_smoke32.exe opengl_smoke.exe d3d11_smoke.exe d3d12_smoke.exe mfplat_gc_smoke.exe wow64_seh_smoke32.exe notover_test.exe; do
   full="$PROBES_OUT_DIR/$exe"
   if [[ ! -f "$full" ]]; then
     echo "[FAIL] Missing output binary: $full" >&2

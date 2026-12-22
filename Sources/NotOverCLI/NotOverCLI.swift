@@ -65,7 +65,7 @@ struct NotOverCLIEntry {
         NotOver — Zero-VM 100% Open-Source macOS Windows Game Orchestrator
 
         USAGE:
-          notover doctor [--fix-signatures] [--entitlements <plist>]
+          notover doctor [--fix-signatures] [--entitlements <plist>] [--self-test] [--engine <id>]
           notover inspect <path-to-exe> [--json]
           notover engine list
           notover bottle list
@@ -93,6 +93,8 @@ struct NotOverCLIEntry {
 
     private static func runDoctor(args: [String], paths: AppPaths) async throws {
         let fixSignatures = args.contains("--fix-signatures")
+        let runSelfTest = args.contains("--self-test")
+        let engineOverride = flagValue("--engine", in: args)
         let customPlist = flagValue("--entitlements", in: args).map { URL(fileURLWithPath: $0) }
 
         print("========================================================================")
@@ -148,6 +150,31 @@ struct NotOverCLIEntry {
         print("[STEAM] Discovered \(steamApps.count) installed local Steam manifest(s).")
         let depotTool = SteamDepotInstaller()
         print("[DEPOT] Open-source DepotDownloader ready: \(depotTool.isToolInstalled())")
+
+        let runner = SelfTestHarnessRunner()
+        let hasHarness = runner.resolveTestExecutableURL(paths: paths) != nil
+        print("[PROBES] Verification harness (notover_test.exe) ready: \(hasHarness)")
+
+        if runSelfTest {
+            print("[SELFTEST] Running notover_test.exe verification harness...")
+            let logBuffer = LogRingBuffer(capacity: 500)
+            let report = try await runner.run(
+                paths: paths,
+                engineOverrideId: engineOverride,
+                timeoutSeconds: 30,
+                logBuffer: logBuffer
+            )
+            if let marker = report.markerLine {
+                print("  \(marker)")
+            }
+            if report.passed {
+                print("  [PASS] Self-test passed via \(report.engineId) in \(report.elapsedMs) ms (cleanReap=\(report.cleanReap)).")
+            } else {
+                throw NotOverError.configurationInvalid(
+                    reason: "Self-test harness failed (\(report.failureReason ?? "unknown"))."
+                )
+            }
+        }
     }
 
     // MARK: - Inspect

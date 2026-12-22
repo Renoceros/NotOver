@@ -1332,6 +1332,44 @@ public final class AppStore {
         }
     }
 
+    public func runSelfTestHarness() {
+        guard !isBusy else { return }
+        isBusy = true
+        isConsoleExpanded = true
+        consoleEntries.removeAll()
+        errorMessage = nil
+        statusMessage = "[SELFTEST] Running notover_test.exe verification harness..."
+
+        let currentPaths = self.paths
+        Task {
+            defer { self.isBusy = false }
+            let logBuffer = LogRingBuffer(capacity: 500)
+            let forwardTask = Task { @MainActor in
+                for await entry in await logBuffer.subscribe() {
+                    self.appendConsoleEntry(entry)
+                }
+            }
+            do {
+                let report = try await SelfTestHarnessRunner().run(
+                    paths: currentPaths,
+                    timeoutSeconds: 30,
+                    logBuffer: logBuffer
+                )
+                await logBuffer.finishAllStreams()
+                _ = await forwardTask.value
+                if report.passed {
+                    self.statusMessage = "[SELFTEST PASS] \(report.engineId) · \(report.elapsedMs) ms"
+                } else {
+                    self.errorMessage = "Self-test failed (\(report.failureReason ?? "unknown"))."
+                }
+            } catch {
+                await logBuffer.finishAllStreams()
+                _ = await forwardTask.value
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
     private func resolveNotoverCLIURL() -> URL {
         let bundledCli = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/notover")
         if FileManager.default.isExecutableFile(atPath: bundledCli.path) {

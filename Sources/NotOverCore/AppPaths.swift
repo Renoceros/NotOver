@@ -8,6 +8,7 @@ public struct AppPaths: Sendable, Equatable {
     public let profilesDirURL: URL
     public let shaderVaultDirURL: URL
     public let logsDirURL: URL
+    public let probesDirURL: URL
     public let configFileURL: URL
 
     public static func defaultRootURL() -> URL {
@@ -24,6 +25,7 @@ public struct AppPaths: Sendable, Equatable {
         self.profilesDirURL = normalizedRoot.appendingPathComponent("Profiles", isDirectory: true)
         self.shaderVaultDirURL = normalizedRoot.appendingPathComponent("ShaderVault", isDirectory: true)
         self.logsDirURL = normalizedRoot.appendingPathComponent("Logs", isDirectory: true)
+        self.probesDirURL = normalizedRoot.appendingPathComponent("Probes", isDirectory: true)
         self.configFileURL = normalizedRoot.appendingPathComponent("config.json", isDirectory: false)
     }
 
