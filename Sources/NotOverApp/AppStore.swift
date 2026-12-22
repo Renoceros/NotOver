@@ -287,6 +287,7 @@ public final class AppStore {
 
         let loadedOrCreatedBottle = bottle
         var updatedBottleRecord = loadedOrCreatedBottle
+        _ = try? bottleService.syncExternalVolumesIfNeeded(bottle: &updatedBottleRecord, prefixURL: prefixURL)
         updatedBottleRecord.installerRecord = BottleInstallerRecord(
             installerPath: installerURL.standardizedFileURL.path,
             installerFileName: installerURL.lastPathComponent,
@@ -425,6 +426,7 @@ public final class AppStore {
 
         let loadedOrCreatedBottle = bottle
         var updatedBottleRecord = loadedOrCreatedBottle
+        _ = try? bottleService.syncExternalVolumesIfNeeded(bottle: &updatedBottleRecord, prefixURL: prefixURL)
         updatedBottleRecord.installerRecord = BottleInstallerRecord(
             installerPath: installerURL.standardizedFileURL.path,
             installerFileName: installerURL.lastPathComponent,

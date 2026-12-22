@@ -1228,7 +1228,8 @@ struct NotOverCoreTests {
             let mappedNewG = try service.ensureExecutableDirectoryMappedIfNeeded(
                 for: exeURL,
                 bottle: &bottle,
-                prefixURL: prefixURL
+                prefixURL: prefixURL,
+                externalVolumes: []
             )
             #expect(!mappedNewG)
             #expect(bottle.driveMappings?["g:"] == nil)
@@ -1237,6 +1238,19 @@ struct NotOverCoreTests {
                 prefixURL: prefixURL,
                 driveMappings: bottle.driveMappings
             ) == "E:\\Genshin Impact game\\GenshinImpact.exe")
+
+            // Auto-syncing external volumes exposes new volumes without overwriting existing drives or touching Z:
+            let secondSSD = sandboxURL.appendingPathComponent("SecondSSD", isDirectory: true)
+            try fm.createDirectory(at: secondSSD, withIntermediateDirectories: true)
+            let synced = try service.syncExternalVolumesIfNeeded(
+                bottle: &bottle,
+                prefixURL: prefixURL,
+                externalVolumes: [ssdRoot, secondSSD]
+            )
+            #expect(synced)
+            #expect(bottle.driveMappings?["e:"] == ssdRoot.standardizedFileURL.path)
+            #expect(bottle.driveMappings?["f:"] == secondSSD.standardizedFileURL.path)
+            #expect(bottle.driveMappings?["z:"] == nil)
         }
     }
 }

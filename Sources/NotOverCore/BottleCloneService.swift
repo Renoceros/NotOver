@@ -75,7 +75,7 @@ public struct BottleCloneService: Sendable {
             try enforceDosDevicesHygiene(prefixURL: prefixURL, driveMappings: driveMappings)
 
             let timestamp = Self.iso8601Now()
-            let config = BottleConfig(
+            var config = BottleConfig(
                 bottleId: bottleId,
                 displayName: trimmedName,
                 createdAtUtc: timestamp,
@@ -91,6 +91,8 @@ public struct BottleCloneService: Sendable {
                 environmentOverrides: [:]
             )
 
+            _ = try syncExternalVolumesIfNeeded(bottle: &config, prefixURL: prefixURL)
+            try enforceDosDevicesHygiene(prefixURL: prefixURL, driveMappings: config.driveMappings)
             try writeBottleConfigAtomically(config, inside: bottleRootURL)
             return (config: config, bottleRootURL: bottleRootURL, prefixURL: prefixURL)
         } catch {
@@ -208,21 +210,98 @@ public struct BottleCloneService: Sendable {
         try writeBottleConfigAtomically(updated, inside: bottleRootURL)
     }
 
+    /// Returns mounted local external volumes (e.g. `/Volumes/MySSD`), excluding internal/root volumes and hidden cryptexes.
+    public static func discoverExternalVolumes() -> [URL] {
+        let keys: Set<URLResourceKey> = [
+            .volumeIsInternalKey,
+            .volumeIsRootFileSystemKey,
+            .volumeIsLocalKey,
+            .volumeIsBrowsableKey
+        ]
+        guard let urls = FileManager.default.mountedVolumeURLs(
+            includingResourceValuesForKeys: Array(keys),
+            options: [.skipHiddenVolumes]
+        ) else {
+            return []
+        }
+
+        return urls.compactMap { url in
+            let std = url.standardizedFileURL
+            guard std.path.hasPrefix("/Volumes/"),
+                  let values = try? std.resourceValues(forKeys: keys),
+                  values.volumeIsRootFileSystem != true,
+                  values.volumeIsInternal == false,
+                  values.volumeIsLocal == true,
+                  values.volumeIsBrowsable == true else {
+                return nil
+            }
+            return std
+        }
+        .sorted { $0.path < $1.path }
+    }
+
+    /// Ensures every currently mounted external drive is exposed under a free Windows drive letter (`e:`, `f:`, `h:`...)
+    /// without altering `z:` quarantine, `c:`, `d:`, `g:`, or existing explicit drive mappings.
+    @discardableResult
+    public func syncExternalVolumesIfNeeded(
+        bottle: inout BottleConfig,
+        prefixURL: URL,
+        externalVolumes: [URL] = BottleCloneService.discoverExternalVolumes()
+    ) throws -> Bool {
+        guard !externalVolumes.isEmpty else { return false }
+
+        let candidateLetters = ["e:", "f:", "h:", "i:", "j:", "k:", "m:", "n:", "o:", "p:"]
+        var mappings = bottle.driveMappings ?? [:]
+        var usedLetters = Set(mappings.keys.map { $0.lowercased() })
+        var existingPaths = Set(mappings.values.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
+        var modified = false
+
+        for volumeURL in externalVolumes {
+            let stdPath = volumeURL.standardizedFileURL.path
+            if existingPaths.contains(stdPath) {
+                continue
+            }
+            guard let letter = candidateLetters.first(where: { !usedLetters.contains($0) }) else {
+                break
+            }
+            try configureGameDriveMapping(
+                prefixURL: prefixURL,
+                driveLetter: letter,
+                targetDirectoryURL: volumeURL.standardizedFileURL
+            )
+            mappings[letter] = stdPath
+            usedLetters.insert(letter)
+            existingPaths.insert(stdPath)
+            modified = true
+        }
+
+        if modified {
+            bottle.driveMappings = mappings
+        }
+        return modified
+    }
+
     /// Maps `g:` to `executableURL`'s parent directory when the executable resides outside `drive_c`
     /// and is not already covered by an existing scoped drive mapping (such as a mounted SSD folder).
     @discardableResult
     public func ensureExecutableDirectoryMappedIfNeeded(
         for executableURL: URL,
         bottle: inout BottleConfig,
-        prefixURL: URL
+        prefixURL: URL,
+        externalVolumes: [URL] = BottleCloneService.discoverExternalVolumes()
     ) throws -> Bool {
+        var modified = try syncExternalVolumesIfNeeded(
+            bottle: &bottle,
+            prefixURL: prefixURL,
+            externalVolumes: externalVolumes
+        )
         let cleanURL = executableURL.standardizedFileURL
         if EnvironmentSynthesizer.resolveWindowsDosPath(
             for: cleanURL,
             prefixURL: prefixURL,
             driveMappings: bottle.driveMappings
         ) != nil {
-            return false
+            return modified
         }
         let exeDir = cleanURL.deletingLastPathComponent()
         try configureGameDriveMapping(
@@ -233,7 +312,8 @@ public struct BottleCloneService: Sendable {
         var mappings = bottle.driveMappings ?? [:]
         mappings["g:"] = exeDir.path
         bottle.driveMappings = mappings
-        return true
+        modified = true
+        return modified
     }
 
     public func deleteBottle(id: UUID) throws {

@@ -229,21 +229,25 @@ struct AddLocalExecutableSheet: View {
         }
         do {
             let cleanExePath = URL(fileURLWithPath: trimmed).standardizedFileURL.path
-            if let containingBottle = store.bottles.first(where: { bottle in
+            if let prefixMatch = store.bottles.first(where: { bottle in
                 let prefixPath = store.paths.bottlesDirURL
                     .appendingPathComponent(bottle.bottleId.uuidString, isDirectory: true)
                     .appendingPathComponent("prefix", isDirectory: true)
                     .standardizedFileURL.path
-                if cleanExePath.hasPrefix(prefixPath + "/") {
-                    return true
-                }
-                return bottle.driveMappings?.values.contains { mappedHost in
-                    let stdMapped = URL(fileURLWithPath: mappedHost).standardizedFileURL.path
-                    let normalized = stdMapped.hasSuffix("/") ? stdMapped : "\(stdMapped)/"
-                    return cleanExePath.hasPrefix(normalized)
-                } ?? false
+                return cleanExePath.hasPrefix(prefixPath + "/")
             }) {
-                selectedBottleId = containingBottle.bottleId.uuidString
+                selectedBottleId = prefixMatch.bottleId.uuidString
+            } else {
+                let mappedMatches = store.bottles.filter { bottle in
+                    bottle.driveMappings?.values.contains { mappedHost in
+                        let stdMapped = URL(fileURLWithPath: mappedHost).standardizedFileURL.path
+                        let normalized = stdMapped.hasSuffix("/") ? stdMapped : "\(stdMapped)/"
+                        return cleanExePath.hasPrefix(normalized)
+                    } ?? false
+                }
+                if mappedMatches.count == 1 {
+                    selectedBottleId = mappedMatches[0].bottleId.uuidString
+                }
             }
 
             let res = try store.inspectPreview(executableURL: URL(fileURLWithPath: trimmed))
