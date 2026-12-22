@@ -670,10 +670,22 @@ public final class AppStore {
         stoppingBottleIds.insert(game.bottleId)
         statusMessage = "[STOPPING] Shutting down '\(game.title)' and reaping Wine processes..."
         Task {
-            await supervisor.stop(gameId: game.gameId)
-            if !self.runningGameIds.contains(game.gameId) {
+            defer {
                 self.stoppingGameIds.remove(game.gameId)
                 self.stoppingBottleIds.remove(game.bottleId)
+            }
+            await supervisor.stop(gameId: game.gameId)
+            if self.runningGameIds.contains(game.gameId),
+               let (bottle, _, prefixURL) = try? bottleService.loadBottle(id: game.bottleId) {
+                let wineserverURL: URL
+                if let pair = try? await engineRegistry.engine(id: bottle.engineId) {
+                    wineserverURL = pair.manifest.resolvedPaths(rootDirectory: pair.rootURL).wineserverBinaryURL
+                } else {
+                    wineserverURL = URL(fileURLWithPath: "/usr/bin/false")
+                }
+                _ = await supervisor.reapPrefix(wineserverURL: wineserverURL, prefixURL: prefixURL)
+                self.runningGameIds.remove(game.gameId)
+                self.liveTelemetry.removeValue(forKey: game.gameId)
             }
         }
     }
@@ -790,6 +802,23 @@ public final class AppStore {
                 _ = await forwardTask.value
                 self.errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    public func updateBottleDriveMappings(bottleId: UUID, driveMappings: [String: String]) {
+        do {
+            var (loaded, _, _) = try bottleService.loadBottle(id: bottleId)
+            loaded.driveMappings = driveMappings.isEmpty ? nil : driveMappings
+            try bottleService.saveBottle(loaded)
+            Task {
+                await self.reloadAll()
+                let list = driveMappings.keys.sorted().map { $0.uppercased() }.joined(separator: ", ")
+                self.statusMessage = list.isEmpty
+                    ? "[BOTTLE] Cleared external drive mounts for '\(loaded.displayName)'."
+                    : "[BOTTLE] Mounted \(list) for '\(loaded.displayName)'."
+            }
+        } catch {
+            self.errorMessage = error.localizedDescription
         }
     }
 

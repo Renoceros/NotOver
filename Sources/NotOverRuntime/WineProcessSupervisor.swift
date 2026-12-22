@@ -33,6 +33,7 @@ public actor WineProcessSupervisor {
         let logBuffer: LogRingBuffer
         var latestTelemetry: ProcessTelemetrySnapshot?
         var stopRequested: Bool
+        var stopReapCompleted: Bool
     }
 
     private final class ActivityAssertion: @unchecked Sendable {
@@ -77,19 +78,25 @@ public actor WineProcessSupervisor {
 
     public func stop(gameId: UUID) async {
         guard var session = activeSessions[gameId] else { return }
+        guard !session.stopRequested else { return }
         session.stopRequested = true
         activeSessions[gameId] = session
         await session.logBuffer.append(
             source: .supervisor,
             line: "[STOP] Termination requested for PID \(session.pid) (PGID \(session.pgid))."
         )
-        _ = await reapProcessGroup(
+        let clean = await reapProcessGroup(
             pgid: session.pgid,
             wineserverURL: session.plan.wineserverExecutableURL,
             prefixURL: session.plan.prefixURL,
             environment: session.plan.environment,
+            graceSeconds: 1.0,
             logBuffer: session.logBuffer
         )
+        if var updated = activeSessions[gameId] {
+            updated.stopReapCompleted = clean
+            activeSessions[gameId] = updated
+        }
     }
 
     public func execute(
@@ -202,7 +209,8 @@ public actor WineProcessSupervisor {
             startedAt: startedAt,
             logBuffer: logBuffer,
             latestTelemetry: nil,
-            stopRequested: false
+            stopRequested: false,
+            stopReapCompleted: false
         )
 
         let stdoutTask = Self.streamPipe(fd: stdoutPipe[0], source: .stdout, into: logBuffer)
@@ -324,14 +332,20 @@ public actor WineProcessSupervisor {
         }
 
         // Reap wineserver and lingering prefix/PGID children FIRST so inherited stdout/stderr pipe FDs close promptly
-        var cleanReap = await reapProcessGroup(
-            pgid: pgid,
-            wineserverURL: plan.wineserverExecutableURL,
-            prefixURL: plan.prefixURL,
-            environment: plan.environment,
-            graceSeconds: reaperGraceSeconds,
-            logBuffer: logBuffer
-        )
+        var cleanReap: Bool
+        if activeSessions[plan.gameId]?.stopReapCompleted == true,
+           Self.inspectProcessesInPrefix(plan.prefixURL.path).isEmpty {
+            cleanReap = true
+        } else {
+            cleanReap = await reapProcessGroup(
+                pgid: pgid,
+                wineserverURL: plan.wineserverExecutableURL,
+                prefixURL: plan.prefixURL,
+                environment: plan.environment,
+                graceSeconds: reaperGraceSeconds,
+                logBuffer: logBuffer
+            )
+        }
 
         let drained = await Self.awaitPipesWithTimeout(stdoutTask: stdoutTask, stderrTask: stderrTask, seconds: 0.6)
         if !drained {

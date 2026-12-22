@@ -47,6 +47,55 @@ struct BottleSettingsSheet: View {
             if let currentBottle = bottle {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
+                        GroupBox("External Storage / SSD Drives (Scoped Mounts)") {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Wine's host Z:\\ stays quarantined. Mount a portable SSD or games folder to a Windows drive letter (e.g. E:\\) so launchers like HoYoPlay can locate and update existing installs.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+
+                                ForEach(driveMappings.keys.sorted(), id: \.self) { drive in
+                                    HStack(spacing: 8) {
+                                        Text(drive.uppercased())
+                                            .font(.caption.monospaced().bold())
+                                            .foregroundStyle(.green)
+                                            .frame(width: 28, alignment: .leading)
+                                        Text(driveMappings[drive] ?? "")
+                                            .font(.caption.monospaced())
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                            .help(driveMappings[drive] ?? "")
+                                        Spacer()
+                                        Button("Remove", role: .destructive) {
+                                            driveMappings.removeValue(forKey: drive)
+                                            store.updateBottleDriveMappings(bottleId: bottleId, driveMappings: driveMappings)
+                                        }
+                                        .controlSize(.small)
+                                        .help("Unmount the \(drive.uppercased()) folder mapping immediately")
+                                    }
+                                }
+
+                                HStack(spacing: 8) {
+                                    Picker("Drive Letter", selection: $selectedNewDriveLetter) {
+                                        ForEach(["e:", "f:", "g:", "h:", "m:", "s:"], id: \.self) { letter in
+                                            Text(letter.uppercased()).tag(letter)
+                                        }
+                                    }
+                                    .labelsHidden()
+                                    .frame(width: 68)
+                                    .help("Choose a Windows drive letter for the mounted SSD or external folder")
+
+                                    Button("Mount SSD / Folder...") {
+                                        chooseDriveFolder()
+                                    }
+                                    .controlSize(.small)
+                                    .buttonStyle(.borderedProminent)
+                                    .help("Pick a macOS folder or /Volumes/<SSD> drive and immediately expose it inside this bottle as \(selectedNewDriveLetter.uppercased())\\")
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                        }
+
                         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 12) {
                             if !store.engines.isEmpty {
                                 GridRow {
@@ -165,52 +214,6 @@ struct BottleSettingsSheet: View {
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-
-                        GroupBox("External Storage / SSD Drives (Scoped Mounts)") {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Wine's host Z:\\ stays quarantined. Mount a portable SSD or games folder to a Windows drive letter (e.g. E:\\) so launchers like HoYoPlay can locate and update existing installs.")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-
-                                ForEach(driveMappings.keys.sorted(), id: \.self) { drive in
-                                    HStack(spacing: 8) {
-                                        Text(drive.uppercased())
-                                            .font(.caption.monospaced().bold())
-                                            .frame(width: 28, alignment: .leading)
-                                        Text(driveMappings[drive] ?? "")
-                                            .font(.caption.monospaced())
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                            .help(driveMappings[drive] ?? "")
-                                        Spacer()
-                                        Button("Remove", role: .destructive) {
-                                            driveMappings.removeValue(forKey: drive)
-                                        }
-                                        .controlSize(.small)
-                                        .help("Remove the \(drive.uppercased()) folder mapping on Save")
-                                    }
-                                }
-
-                                HStack(spacing: 8) {
-                                    Picker("Drive Letter", selection: $selectedNewDriveLetter) {
-                                        ForEach(["e:", "f:", "g:", "h:", "m:", "s:"], id: \.self) { letter in
-                                            Text(letter.uppercased()).tag(letter)
-                                        }
-                                    }
-                                    .labelsHidden()
-                                    .frame(width: 68)
-                                    .help("Choose a Windows drive letter for the mounted SSD or external folder")
-
-                                    Button("Mount SSD / Folder...") {
-                                        chooseDriveFolder()
-                                    }
-                                    .controlSize(.small)
-                                    .help("Pick a macOS folder or /Volumes/<SSD> drive to expose inside this bottle as \(selectedNewDriveLetter.uppercased())\\")
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
-                        }
 
                         GroupBox("Dependency Verbs (SHA-256 Cached)") {
                             VStack(alignment: .leading, spacing: 10) {
@@ -331,6 +334,7 @@ struct BottleSettingsSheet: View {
         panel.prompt = "Mount as \(selectedNewDriveLetter.uppercased())\\"
         if panel.runModal() == .OK, let url = panel.url {
             driveMappings[selectedNewDriveLetter.lowercased()] = url.standardizedFileURL.path
+            store.updateBottleDriveMappings(bottleId: bottleId, driveMappings: driveMappings)
         }
     }
 }

@@ -300,7 +300,7 @@ private struct GameGridCard: View {
                             Button(role: .destructive) {
                                 onDelete()
                             } label: {
-                                Label("Delete Game & Bottle", systemImage: "trash")
+                                Label("Remove Game...", systemImage: "trash")
                             }
                             .disabled(isRunning)
                         } label: {
@@ -335,9 +335,11 @@ private struct GameGridCard: View {
                     .tint(isStopping ? .orange : (isRunning ? .red : .accentColor))
                     .disabled(isStopping || (!isRunning && !canLaunch))
                     .opacity(isHovered || isRunning || isStopping ? 1 : 0.92)
+                    .contentShape(Capsule())
                     .help(isStopping ? "Shutting down bottle and reaping Wine processes..." : (isRunning ? "Stop \(game.title) and reap Wine processes" : "Launch \(game.title)"))
                 }
                 .padding(10)
+                .zIndex(2)
             }
             .frame(height: 138)
 
