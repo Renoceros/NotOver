@@ -1,0 +1,27 @@
+diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
+index 7ea00e4..ac32907 100644
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -466,7 +466,7 @@ static void preloader_exec( char **argv )
+ #endif
+     execv( argv[0], argv );
+     free( argv[0] );
+-#elif defined(__APPLE__) && defined(__aarch64__)
++#elif defined(__APPLE__) && defined(__aarch64__) && !defined(WINE_HIGH_USER_SHARED_DATA)
+     posix_spawnattr_t attr;
+     posix_spawnattr_init( &attr );
+     posix_spawnattr_setflags( &attr, POSIX_SPAWN_SETEXEC );
+diff --git a/loader/main.c b/loader/main.c
+index 697ad32..f02720f 100644
+--- a/loader/main.c
++++ b/loader/main.c
+@@ -252,7 +252,9 @@ static void exec_self( const char *exe, char *argv[] )
+  * entitlement; without it, go on with 16K pages. */
+ static void enter_4k_page_mode( const char *exe, char *argv[] )
+ {
++#ifndef WINE_HIGH_USER_SHARED_DATA
+     if (getpagesize() != 0x1000 && exe) spawn_self_4k( exe, argv );
++#endif
+ }
+ 
+ static void set_runtime_defaults( const char *exe, char *argv[] )
