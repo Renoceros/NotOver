@@ -67,6 +67,7 @@ struct InfrastructureView: View {
     private func bottleRowCard(_ bottle: BottleConfig) -> some View {
         let linkedGames = store.games.filter { $0.bottleId == bottle.bottleId }
         let anyRunning = linkedGames.contains { store.runningGameIds.contains($0.gameId) }
+        let isStopping = store.stoppingBottleIds.contains(bottle.bottleId)
         let isRetinaHiDPI = bottle.displayConfig.retinaMode && bottle.displayConfig.dpi >= 144
 
         return HStack(alignment: .center, spacing: 16) {
@@ -111,18 +112,28 @@ struct InfrastructureView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 8) {
-                Button("Force Kill") {
+                Button {
                     store.forceStopBottleProcesses(bottleId: bottle.bottleId)
+                } label: {
+                    if isStopping {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Shutting down...")
+                        }
+                    } else {
+                        Text("Force Kill")
+                    }
                 }
                 .controlSize(.small)
-                .disabled(store.isBusy)
+                .disabled(store.isBusy || isStopping)
                 .help("Terminate any running or hung Wine processes in this bottle")
 
                 Button("Run Installer...") {
                     selectedBottleForInstaller = bottle
                 }
                 .controlSize(.small)
-                .disabled(store.isBusy || anyRunning)
+                .disabled(store.isBusy || anyRunning || isStopping)
                 .help("Run a patch, mod, or setup executable inside this bottle")
 
                 Button("Configure...") {
@@ -130,7 +141,7 @@ struct InfrastructureView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(anyRunning)
+                .disabled(anyRunning || isStopping)
                 .help("Configure Retina DPI, Windows version, sync mode, engine bundle, and verbs for this bottle")
             }
             .fixedSize()

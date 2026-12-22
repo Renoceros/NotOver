@@ -62,6 +62,7 @@ struct GamesLibraryView: View {
                                         game: game,
                                         bottle: bottle,
                                         isRunning: store.runningGameIds.contains(game.gameId),
+                                        isStopping: store.stoppingGameIds.contains(game.gameId),
                                         isHovered: hoveredGameId == game.gameId,
                                         canLaunch: !store.engines.isEmpty,
                                         onOpenDetail: {
@@ -129,15 +130,25 @@ struct GamesLibraryView: View {
     private var activeSessionsStrip: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(store.games.filter { store.runningGameIds.contains($0.gameId) }) { activeGame in
+                let isStopping = store.stoppingGameIds.contains(activeGame.gameId)
                 HStack(spacing: 12) {
-                    Circle()
-                        .fill(Color.green)
-                        .frame(width: 8, height: 8)
+                    if isStopping {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Circle()
+                            .fill(Color.green)
+                            .frame(width: 8, height: 8)
+                    }
                     Text(activeGame.title)
                         .font(.callout.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    if let sample = store.liveTelemetry[activeGame.gameId] {
+                    if isStopping {
+                        Text("Shutting down bottle...")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    } else if let sample = store.liveTelemetry[activeGame.gameId] {
                         Text(
                             String(
                                 format: "Running · %.0f MB · %.0fs",
@@ -162,12 +173,21 @@ struct GamesLibraryView: View {
                     Button(role: .destructive) {
                         store.stopGame(activeGame)
                     } label: {
-                        Label("Stop", systemImage: "stop.fill")
+                        if isStopping {
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Shutting down...")
+                            }
+                        } else {
+                            Label("Stop", systemImage: "stop.fill")
+                        }
                     }
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                    .help("Terminate \(activeGame.title) and cleanly shut down wineserver")
+                    .tint(isStopping ? .orange : .red)
+                    .disabled(isStopping)
+                    .help(isStopping ? "Reaping Wine processes and shutting down the bottle" : "Terminate \(activeGame.title) and cleanly shut down wineserver")
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -185,6 +205,7 @@ private struct GameGridCard: View {
     let game: GameProfile
     let bottle: BottleConfig?
     let isRunning: Bool
+    let isStopping: Bool
     let isHovered: Bool
     let canLaunch: Bool
     let onOpenDetail: () -> Void
@@ -221,7 +242,18 @@ private struct GameGridCard: View {
 
                 VStack(alignment: .trailing) {
                     HStack(spacing: 6) {
-                        if isRunning {
+                        if isStopping {
+                            HStack(spacing: 4) {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                Text("Shutting down")
+                            }
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.orange.opacity(0.92), in: Capsule())
+                            .foregroundStyle(.white)
+                        } else if isRunning {
                             Text("Active")
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 8)
@@ -284,15 +316,24 @@ private struct GameGridCard: View {
                     Spacer()
 
                     Button(action: onToggleRun) {
-                        Label(isRunning ? "Stop" : "Play", systemImage: isRunning ? "stop.fill" : "play.fill")
+                        if isStopping {
+                            HStack(spacing: 5) {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                Text("Shutting down...")
+                            }
                             .font(.caption.weight(.semibold))
+                        } else {
+                            Label(isRunning ? "Stop" : "Play", systemImage: isRunning ? "stop.fill" : "play.fill")
+                                .font(.caption.weight(.semibold))
+                        }
                     }
                     .controlSize(.small)
                     .buttonStyle(.glassProminent)
-                    .tint(isRunning ? .red : .accentColor)
-                    .disabled(!isRunning && !canLaunch)
-                    .opacity(isHovered || isRunning ? 1 : 0.92)
-                    .help(isRunning ? "Stop \(game.title) and reap Wine processes" : "Launch \(game.title)")
+                    .tint(isStopping ? .orange : (isRunning ? .red : .accentColor))
+                    .disabled(isStopping || (!isRunning && !canLaunch))
+                    .opacity(isHovered || isRunning || isStopping ? 1 : 0.92)
+                    .help(isStopping ? "Shutting down bottle and reaping Wine processes..." : (isRunning ? "Stop \(game.title) and reap Wine processes" : "Launch \(game.title)"))
                 }
                 .padding(10)
             }

@@ -54,6 +54,8 @@ public final class AppStore {
 
     public var selectedGameId: UUID?
     public var runningGameIds: Set<UUID> = []
+    public var stoppingGameIds: Set<UUID> = []
+    public var stoppingBottleIds: Set<UUID> = []
     public var activeInstallerSessionId: UUID?
     public var pendingImportURL: URL?
     public var liveTelemetry: [UUID: ProcessTelemetrySnapshot] = [:]
@@ -635,11 +637,15 @@ public final class AppStore {
                 try? await currentGameStore.saveGame(refreshed)
 
                 self.runningGameIds.remove(game.gameId)
+                self.stoppingGameIds.remove(game.gameId)
+                self.stoppingBottleIds.remove(game.bottleId)
                 self.liveTelemetry.removeValue(forKey: game.gameId)
                 await self.reloadAll()
                 self.statusMessage = "[EXITED] '\(game.title)' code=\(summary.exitCode) peak=\(String(format: "%.1f", summary.peakFootprintMb))MB cleanReap=\(summary.reaperCleanShutdown)"
             } catch {
                 self.runningGameIds.remove(game.gameId)
+                self.stoppingGameIds.remove(game.gameId)
+                self.stoppingBottleIds.remove(game.bottleId)
                 self.liveTelemetry.removeValue(forKey: game.gameId)
                 self.errorMessage = error.localizedDescription
             }
@@ -647,19 +653,38 @@ public final class AppStore {
     }
 
     public func stopGame(_ game: GameProfile) {
+        guard !stoppingGameIds.contains(game.gameId) else { return }
+        stoppingGameIds.insert(game.gameId)
+        stoppingBottleIds.insert(game.bottleId)
+        statusMessage = "[STOPPING] Shutting down '\(game.title)' and reaping Wine processes..."
         Task {
             await supervisor.stop(gameId: game.gameId)
+            if !self.runningGameIds.contains(game.gameId) {
+                self.stoppingGameIds.remove(game.gameId)
+                self.stoppingBottleIds.remove(game.bottleId)
+            }
         }
     }
 
     public func forceStopBottleProcesses(bottleId: UUID) {
+        guard !stoppingBottleIds.contains(bottleId) else { return }
+        let linkedGames = games.filter { $0.bottleId == bottleId }
+        stoppingBottleIds.insert(bottleId)
+        for linked in linkedGames {
+            stoppingGameIds.insert(linked.gameId)
+        }
         isBusy = true
-        statusMessage = "[REAPER] Stopping all Wine processes for bottle..."
+        statusMessage = "[REAPER] Shutting down all Wine processes for bottle..."
         Task {
-            defer { self.isBusy = false }
+            defer {
+                self.isBusy = false
+                self.stoppingBottleIds.remove(bottleId)
+                for linked in linkedGames {
+                    self.stoppingGameIds.remove(linked.gameId)
+                }
+            }
             do {
                 let (bottle, _, prefixURL) = try bottleService.loadBottle(id: bottleId)
-                let linkedGames = games.filter { $0.bottleId == bottleId }
                 for linked in linkedGames {
                     await supervisor.stop(gameId: linked.gameId)
                 }

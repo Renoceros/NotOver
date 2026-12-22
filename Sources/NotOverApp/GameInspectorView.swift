@@ -14,6 +14,10 @@ struct GameInspectorView: View {
         store.runningGameIds.contains(game.gameId)
     }
 
+    private var isStopping: Bool {
+        store.stoppingGameIds.contains(game.gameId)
+    }
+
     private var bottle: BottleConfig? {
         store.bottles.first { $0.bottleId == game.bottleId }
     }
@@ -60,7 +64,19 @@ struct GameInspectorView: View {
                         .truncationMode(.middle)
                         .help(game.title)
 
-                    if isRunning {
+                    if isStopping {
+                        HStack(spacing: 4) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text("Shutting down...")
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.orange.opacity(0.18), in: Capsule())
+                        .foregroundStyle(.orange)
+                        .fixedSize()
+                    } else if isRunning {
                         Text("Running")
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 8)
@@ -102,16 +118,26 @@ struct GameInspectorView: View {
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 8) {
-                if isRunning {
+                if isRunning || isStopping {
                     Button(role: .destructive) {
                         store.stopGame(game)
                     } label: {
-                        Label("Stop & Reap", systemImage: "stop.fill")
+                        if isStopping {
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Shutting down...")
+                            }
                             .padding(.horizontal, 6)
+                        } else {
+                            Label("Stop & Reap", systemImage: "stop.fill")
+                                .padding(.horizontal, 6)
+                        }
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                    .help("Terminate the game process group and cleanly shut down wineserver with zero orphan processes")
+                    .tint(isStopping ? .orange : .red)
+                    .disabled(isStopping)
+                    .help(isStopping ? "Shutting down the bottle and reaping Wine processes..." : "Terminate the game process group and cleanly shut down wineserver with zero orphan processes")
                 } else {
                     Button {
                         store.launchGame(game)
