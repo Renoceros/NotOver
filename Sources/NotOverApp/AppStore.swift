@@ -145,17 +145,11 @@ public final class AppStore {
             if let existingBottleId {
                 var (loadedBottle, _, prefixURL) = try bottleService.loadBottle(id: existingBottleId)
                 let stdPrefix = prefixURL.standardizedFileURL
-                let driveCPrefix = stdPrefix.appendingPathComponent("drive_c", isDirectory: true).path
-                if !cleanURL.path.hasPrefix(driveCPrefix + "/") {
-                    let exeDir = cleanURL.deletingLastPathComponent()
-                    try bottleService.configureGameDriveMapping(
-                        prefixURL: stdPrefix,
-                        driveLetter: "g:",
-                        targetDirectoryURL: exeDir
-                    )
-                    var mappings = loadedBottle.driveMappings ?? [:]
-                    mappings["g:"] = exeDir.path
-                    loadedBottle.driveMappings = mappings
+                if try bottleService.ensureExecutableDirectoryMappedIfNeeded(
+                    for: cleanURL,
+                    bottle: &loadedBottle,
+                    prefixURL: stdPrefix
+                ) {
                     try bottleService.saveBottle(loadedBottle)
                 }
                 let (bottleEngine, bottleEngineRoot) = try await engineRegistry.engine(id: loadedBottle.engineId)
@@ -587,16 +581,12 @@ public final class AppStore {
             do {
                 var (bottle, _, prefixURL) = try currentBottleService.loadBottle(id: game.bottleId)
                 let exeURL = URL(fileURLWithPath: game.executablePath).standardizedFileURL
-                if !exeURL.path.hasPrefix(prefixURL.path) {
-                    let exeDir = exeURL.deletingLastPathComponent()
-                    try currentBottleService.configureGameDriveMapping(
-                        prefixURL: prefixURL,
-                        driveLetter: "g:",
-                        targetDirectoryURL: exeDir
-                    )
-                    var mappings = bottle.driveMappings ?? [:]
-                    mappings["g:"] = exeDir.path
-                    bottle.driveMappings = mappings
+                if (try? currentBottleService.ensureExecutableDirectoryMappedIfNeeded(
+                    for: exeURL,
+                    bottle: &bottle,
+                    prefixURL: prefixURL
+                )) == true {
+                    try? currentBottleService.saveBottle(bottle)
                 }
 
                 let (engine, engineRootURL) = try await currentEngineRegistry.engine(id: bottle.engineId)

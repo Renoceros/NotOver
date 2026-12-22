@@ -840,19 +840,13 @@ struct NotOverCLIEntry {
         let recordBenchmark = cliArgs.contains("--record-benchmark")
         let timeoutSec = flagValue("--timeout", in: cliArgs).flatMap(Double.init)
 
-        // Ensure scoped G: mapping covers the game's host folder when outside prefix
+        // Ensure scoped G: mapping covers the game's host folder when outside prefix and unmapped
         let exeURL = URL(fileURLWithPath: effectiveGame.executablePath).standardizedFileURL
-        if !exeURL.path.hasPrefix(prefixURL.path) {
-            let exeDir = exeURL.deletingLastPathComponent()
-            try bottleService.configureGameDriveMapping(
-                prefixURL: prefixURL,
-                driveLetter: "g:",
-                targetDirectoryURL: exeDir
-            )
-            var mappings = bottle.driveMappings ?? [:]
-            mappings["g:"] = exeDir.path
-            bottle.driveMappings = mappings
-        }
+        _ = try bottleService.ensureExecutableDirectoryMappedIfNeeded(
+            for: exeURL,
+            bottle: &bottle,
+            prefixURL: prefixURL
+        )
 
         var plan = try EnvironmentSynthesizer(paths: paths).synthesizeLaunchPlan(
             game: effectiveGame,

@@ -208,6 +208,34 @@ public struct BottleCloneService: Sendable {
         try writeBottleConfigAtomically(updated, inside: bottleRootURL)
     }
 
+    /// Maps `g:` to `executableURL`'s parent directory when the executable resides outside `drive_c`
+    /// and is not already covered by an existing scoped drive mapping (such as a mounted SSD folder).
+    @discardableResult
+    public func ensureExecutableDirectoryMappedIfNeeded(
+        for executableURL: URL,
+        bottle: inout BottleConfig,
+        prefixURL: URL
+    ) throws -> Bool {
+        let cleanURL = executableURL.standardizedFileURL
+        if EnvironmentSynthesizer.resolveWindowsDosPath(
+            for: cleanURL,
+            prefixURL: prefixURL,
+            driveMappings: bottle.driveMappings
+        ) != nil {
+            return false
+        }
+        let exeDir = cleanURL.deletingLastPathComponent()
+        try configureGameDriveMapping(
+            prefixURL: prefixURL,
+            driveLetter: "g:",
+            targetDirectoryURL: exeDir
+        )
+        var mappings = bottle.driveMappings ?? [:]
+        mappings["g:"] = exeDir.path
+        bottle.driveMappings = mappings
+        return true
+    }
+
     public func deleteBottle(id: UUID) throws {
         let bottleRootURL = paths.bottlesDirURL.appendingPathComponent(id.uuidString, isDirectory: true)
         try paths.validateContainment(candidateURL: bottleRootURL, inside: paths.bottlesDirURL)
@@ -271,6 +299,21 @@ public struct BottleCloneService: Sendable {
                 driveLetter: drive,
                 targetDirectoryURL: URL(fileURLWithPath: hostPath)
             )
+        }
+
+        // Prune removed custom external-folder drive symlinks (`e:`..`y:`), preserving `c:`, `d:`, and `d::`.
+        if let entries = try? fm.contentsOfDirectory(at: dosdevicesURL, includingPropertiesForKeys: nil) {
+            for entry in entries {
+                let name = entry.lastPathComponent.lowercased()
+                guard name.count == 2,
+                      let letter = name.first, name.last == ":",
+                      letter >= "e", letter <= "y",
+                      normalizedMappings[name] == nil,
+                      (try? fm.attributesOfItem(atPath: entry.path)[.type] as? FileAttributeType) == .typeSymbolicLink else {
+                    continue
+                }
+                try? fm.removeItem(at: entry)
+            }
         }
     }
 

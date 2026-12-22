@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import NotOverCore
 import NotOverModels
@@ -30,6 +31,8 @@ struct BottleSettingsSheet: View {
     @State private var virtualDesktopEnabled: Bool = false
     @State private var vdWidthText: String = "1280"
     @State private var vdHeightText: String = "720"
+    @State private var driveMappings: [String: String] = [:]
+    @State private var selectedNewDriveLetter: String = "e:"
     @State private var showRunInstallerSheet: Bool = false
 
     var body: some View {
@@ -163,6 +166,52 @@ struct BottleSettingsSheet: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
+                        GroupBox("External Storage / SSD Drives (Scoped Mounts)") {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Wine's host Z:\\ stays quarantined. Mount a portable SSD or games folder to a Windows drive letter (e.g. E:\\) so launchers like HoYoPlay can locate and update existing installs.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+
+                                ForEach(driveMappings.keys.sorted(), id: \.self) { drive in
+                                    HStack(spacing: 8) {
+                                        Text(drive.uppercased())
+                                            .font(.caption.monospaced().bold())
+                                            .frame(width: 28, alignment: .leading)
+                                        Text(driveMappings[drive] ?? "")
+                                            .font(.caption.monospaced())
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                            .help(driveMappings[drive] ?? "")
+                                        Spacer()
+                                        Button("Remove", role: .destructive) {
+                                            driveMappings.removeValue(forKey: drive)
+                                        }
+                                        .controlSize(.small)
+                                        .help("Remove the \(drive.uppercased()) folder mapping on Save")
+                                    }
+                                }
+
+                                HStack(spacing: 8) {
+                                    Picker("Drive Letter", selection: $selectedNewDriveLetter) {
+                                        ForEach(["e:", "f:", "g:", "h:", "m:", "s:"], id: \.self) { letter in
+                                            Text(letter.uppercased()).tag(letter)
+                                        }
+                                    }
+                                    .labelsHidden()
+                                    .frame(width: 68)
+                                    .help("Choose a Windows drive letter for the mounted SSD or external folder")
+
+                                    Button("Mount SSD / Folder...") {
+                                        chooseDriveFolder()
+                                    }
+                                    .controlSize(.small)
+                                    .help("Pick a macOS folder or /Volumes/<SSD> drive to expose inside this bottle as \(selectedNewDriveLetter.uppercased())\\")
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                        }
+
                         GroupBox("Dependency Verbs (SHA-256 Cached)") {
                             VStack(alignment: .leading, spacing: 10) {
                                 ForEach(DependencyVerbInstaller.builtinCatalog) { spec in
@@ -235,6 +284,7 @@ struct BottleSettingsSheet: View {
                                 height: Int(vdHeightText)
                             )
                         )
+                        updated.driveMappings = driveMappings.isEmpty ? nil : driveMappings
                         store.saveAndApplyBottleConfig(updated)
                         dismiss()
                     }
@@ -268,7 +318,19 @@ struct BottleSettingsSheet: View {
                 virtualDesktopEnabled = loaded.displayConfig.virtualDesktop.enabled
                 if let w = loaded.displayConfig.virtualDesktop.width { vdWidthText = String(w) }
                 if let h = loaded.displayConfig.virtualDesktop.height { vdHeightText = String(h) }
+                driveMappings = loaded.driveMappings ?? [:]
             }
+        }
+    }
+
+    private func chooseDriveFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Mount as \(selectedNewDriveLetter.uppercased())\\"
+        if panel.runModal() == .OK, let url = panel.url {
+            driveMappings[selectedNewDriveLetter.lowercased()] = url.standardizedFileURL.path
         }
     }
 }

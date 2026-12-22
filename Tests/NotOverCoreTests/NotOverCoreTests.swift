@@ -1204,4 +1204,39 @@ struct NotOverCoreTests {
             #expect(service.findMatchingExecutableInExistingBottles(for: unsafeRecipe, bottles: [bottle]) == nil)
         }
     }
+
+    @Test("BottleCloneService preserves existing E: SSD mapping when exe resides inside mounted folder")
+    func preservesExistingMountedDriveMapping() async throws {
+        try await withTemporaryAppPaths { paths, sandboxURL in
+            let fm = FileManager.default
+            let ssdRoot = sandboxURL.appendingPathComponent("PortableSSD", isDirectory: true)
+            let gameDir = ssdRoot.appendingPathComponent("Genshin Impact game", isDirectory: true)
+            try fm.createDirectory(at: gameDir, withIntermediateDirectories: true)
+            let exeURL = gameDir.appendingPathComponent("GenshinImpact.exe")
+            try Data("MZ".utf8).write(to: exeURL)
+
+            let prefixURL = sandboxURL.appendingPathComponent("Bottle/prefix", isDirectory: true)
+            try fm.createDirectory(at: prefixURL.appendingPathComponent("drive_c", isDirectory: true), withIntermediateDirectories: true)
+
+            let service = BottleCloneService(paths: paths)
+            var bottle = BottleConfig(
+                displayName: "HoYoPlay",
+                engineId: "wine-11.21-osx64-r1",
+                driveMappings: ["e:": ssdRoot.standardizedFileURL.path]
+            )
+
+            let mappedNewG = try service.ensureExecutableDirectoryMappedIfNeeded(
+                for: exeURL,
+                bottle: &bottle,
+                prefixURL: prefixURL
+            )
+            #expect(!mappedNewG)
+            #expect(bottle.driveMappings?["g:"] == nil)
+            #expect(EnvironmentSynthesizer.resolveWindowsDosPath(
+                for: exeURL,
+                prefixURL: prefixURL,
+                driveMappings: bottle.driveMappings
+            ) == "E:\\Genshin Impact game\\GenshinImpact.exe")
+        }
+    }
 }
