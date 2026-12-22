@@ -29,7 +29,7 @@ All human contributors and autonomous engineering agents working inside `NotOver
 2. **Contract-First Modifications:**
    - Any change to Engine Bundle layout, Bottle metadata, or Game Profile persistence must update the corresponding JSON Schema under `contracts/` and its `NotOverModels` unit fixtures in the same atomic pull request.
 3. **Spec Hierarchy Synchronization:**
-   - Architectural shifts must update `documentation/TECH_DOCS.md` and record an Architecture Decision Record (`ADR-NNN`) before implementation begins.
+   - Architectural shifts must update [documentation/02_SDD.md](../../documentation/02_SDD.md) and record an entry in [documentation/08_DECISION_LOG.md](../../documentation/08_DECISION_LOG.md) before implementation begins.
 
 ## 3. Code & Verification Gates
 

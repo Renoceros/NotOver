@@ -10,8 +10,9 @@ This document serves as the central architectural index and visual map of the re
 
 | Artifact | Role |
 | :--- | :--- |
-| [documentation/PRD.md](./documentation/PRD.md) | **Tier 1 Product Spec:** Competitive gap analysis (`steamac`, CrossOver, Whisky, Sikarugir), measurable engineering goals, budgets, and the 6-Rung Game Escalation Ladder anchored at **Papers, Please** (Rung 1 MMMVP). |
-| [documentation/TECH_DOCS.md](./documentation/TECH_DOCS.md) | **Tier 2 Technical Spec:** Darwin 16KB page & low-4GB WoW64 mitigations, `FEX-darwin` ARM64EC JIT, `DXMT` / `KosmicKrisp` / `vkd3d-proton` routing, APFS `clonefile(2)` bottles, Global Shader Vault, Swift 6 actor topology, and ADRs `001`–`006`. |
+| [documentation/01_SRS.md](./documentation/01_SRS.md) | **Requirements Specification (SRS):** Functional (`REQ-001`–`REQ-018`), interface, and NFR budgets for `NotOver` across macOS 27+ Apple Silicon hosts. |
+| [documentation/02_SDD.md](./documentation/02_SDD.md) | **Design Description (SDD):** In-process Darwin user-space execution, `FEX-darwin` ARM64EC JIT, `DXMT` / `KosmicKrisp`, APFS `clonefile(2)` bottles, Shader Vault, and Swift 6 actor topology. |
+| [documentation/08_DECISION_LOG.md](./documentation/08_DECISION_LOG.md) | **Decision Log (`D-XXX`):** Immutable architecture decisions (`D-001`–`D-009`, formerly `ADR-001`–`ADR-007`) and open blockers (`D-010`–`D-012`). |
 | [documentation/ENGINE_BUILD_SPEC.md](./documentation/ENGINE_BUILD_SPEC.md) | **Engine SBOM & Build Recipes:** Reproducible compilation flags (`llvm-mingw`, `meson`, `cmake`) and Mach-O Hardened Runtime JIT signing (`codesign`) for every FOSS runtime component. |
 | [documentation/GIT_AND_SDLC.md](./documentation/GIT_AND_SDLC.md) | **Governance & SDLC Spec:** Trunk-based branching, Conventional Commits dictionary, Dual-Axis SemVer, 5-layer Quality Gates, and the 6-Stage Closed-Loop SDLC. |
 | [contracts/engine-manifest.schema.json](./contracts/engine-manifest.schema.json) | **Schema Contract:** Versioned, SHA-256 checksummed FOSS Engine Bundle boundary (isolating LGPL-2.1+ binaries cleanly from MIT host Swift code). |
@@ -84,7 +85,7 @@ NotOver/
 ├── docs/
 │   ├── diagrams/                  # Reproducible Mermaid (.mmd) diagram sources
 │   └── resources/                 # Rendered standalone vector SVGs
-├── documentation/                 # PRD.md, TECH_DOCS.md, ENGINE_BUILD_SPEC.md, GIT_AND_SDLC.md
+├── documentation/                 # 01_SRS.md..08_DECISION_LOG.md, ENGINE_BUILD_SPEC.md, GIT_AND_SDLC.md
 ├── engine-recipes/                # (Cycle 0+) Reproducible Wine/FEX/DXMT/KosmicKrisp build scripts
 ├── Sources/                       # (Cycle 1+) Swift 6 modules: Models, PE, Core, Runtime, Bridges, CLI, App
 ├── Tests/                         # (Cycle 1+) Deterministic unit, schema, & synthetic PE test suites

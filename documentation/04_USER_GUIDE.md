@@ -1,0 +1,84 @@
+# User Documentation Specification — NotOver
+
+- **Document Status:** `[ACTIVE]`
+- **Target Application:** `NotOver.app` and `notover` CLI on Apple Silicon (`arm64`, macOS 27.0+)
+
+---
+
+## Agent & Team Instructions
+
+- Match every menu, button, toggle, and sheet label verbatim to `Sources/NotOverApp/`.
+- Write imperative procedures with one action per step and at most 20 words per sentence.
+- Use zero emojis and zero vague modifiers forbidden by SW-STE100.
+
+---
+
+## 1. Documentation Audience & Delivery Channels
+
+- **Standard Players:** Read this guide inside the repository (`documentation/04_USER_GUIDE.md`) and `README.md` to install, import, and play Windows games.
+- **Advanced Users & Contributors:** Pair this guide with CLI flags (`notover --help`) and [documentation/ENGINE_BUILD_SPEC.md](./ENGINE_BUILD_SPEC.md) to build and verify custom Engine Bundles.
+
+---
+
+## 2. System Requirements & Installation
+
+- **Hardware:** Apple Silicon Mac (`M1` through `M5`) running macOS 27.0 or newer on APFS storage.
+- **Engine Bundle:** One assembled Engine Bundle installed under `~/Library/Application Support/NotOver/Engines/` (`wine-11.23-arm64ec-fex-r1` primary `arm64ec-fex` or `wine-11.21-osx64-r1` diagnostic fallback).
+
+### Procedure 2.1: Install and Verify NotOver
+1. Open `NotOver-<version>.dmg` and drag `NotOver.app` into `/Applications`.
+2. Open `NotOver.app` from `/Applications`.
+3. Press `Cmd+,` to open **Settings** if you need developer controls, otherwise remain in **Standard Mode**.
+4. Verify your Engine Bundle health in Terminal by running `notover doctor`.
+
+---
+
+## 3. Core User Procedures (How-To Guides)
+
+### Procedure 3.1: Add and Launch a Windows Executable
+1. Click **Add Game** (`+`) in the `NotOver.app` toolbar.
+2. Select the target `.exe` file on your local disk or APFS/exFAT volume.
+3. Review the auto-detected game title, engine, and graphics route, then save the profile.
+4. Click **Play** on the game card inside the **Games** grid.
+5. Click **Stop** on the active card to shut down `wineserver` cleanly when finished.
+
+### Procedure 3.2: Run a Game Installer (`Run Installer`)
+1. Click **Run Installer** in the toolbar.
+2. Select the installer `.exe` or `.msi` file and choose a new isolated bottle or an existing bottle.
+3. Complete the Windows installer wizard inside the Wine window.
+4. Select the newly discovered game `.exe` candidate shown by `NotOver` after the installer closes.
+5. Click **Play** on the registered game card.
+
+### Procedure 3.3: Share or Import a `.notover` Game Bundle
+1. Right-click or open the game card menu (`...`) and select **Share / Export .notover...**.
+2. Choose whether to bundle the installer executable alongside launch overrides and icon metadata.
+3. Save the `.notover` archive and send it to another user.
+4. On the receiving Mac, click **Import .notover** in the toolbar, select the archive, and confirm setup.
+
+### Procedure 3.4: Enable Advanced Mode and Run `test.exe` Diagnostics
+1. Press `Cmd+,` or open **NotOver -> Settings...**.
+2. Toggle **Advanced Mode** on.
+3. Select **Console & Tools** in the top tab bar.
+4. Click **Run test.exe Self-Test** to verify Win32 windowing, `DXMT` Metal 4 rendering, and `Z:\` quarantine.
+5. Select **Bottles & Engines** to manage Engine Bundles, external drive permissions, DXMT/MetalFX sliders, or Shader Vault caches.
+
+---
+
+## 4. Warnings, Privacy & Quotas (User-Facing)
+
+- **Host Filesystem Sandboxing (`Z:\` Quarantine):** New bottles hide `Z:\` (`/`). Map game directories through `G:\` or enable external drive access per bottle only when required.
+- **Deleting a Bottle vs. Removing a Game:** Removing a game card prompts whether to keep or delete its bottle. Deleting a bottle permanently removes everything inside `drive_c/`.
+- **Telemetry & Network Access:** `NotOver` sends zero usage analytics. Network connections occur only when fetching Steam depots, Downloading an Engine Bundle, or running an online game.
+- **Kernel Anti-Cheat & DX12 Limits:** Games requiring Windows kernel anti-cheat drivers will not launch. DirectX 12 titles remain blocked until Issue `#9` resolves missing `KosmicKrisp` Vulkan extensions.
+
+---
+
+## 5. Troubleshooting Table
+
+| Symptom | Likely Cause | Resolution |
+| :--- | :--- | :--- |
+| App displays "Stopping..." briefly after clicking **Stop**. | `WineProcessSupervisor` is flushing `wineserver -k` and child PGID processes. | Wait up to 5 seconds. In **Advanced Mode**, select **Force Kill Wine Processes** if a helper hangs. |
+| Game says external SSD path does not exist. | Bottle lacks `/Volumes` mapping inside `dosdevices/`. | Enable external drive access for that bottle under **Bottles & Engines** (`Advanced Mode`). |
+| `d3d12` or DX12 game fails to initialize GPU. | `KosmicKrisp` lacks `VK_EXT_transform_feedback` and `VK_EXT_dynamic_rendering_unused_attachments`. | Wait for Milestone 3 (`#9`) or check whether the title supports a `-dx11` launch flag. |
+| 32-bit `i386` Unity 2017 game crashes on startup under `arm64ec-fex`. | Stock macOS SIP restricts low-4GB allocation without `cross-architecture-support`. | Switch that bottle to `wine-11.21-osx64-r1` diagnostic fallback under **Advanced Mode -> Bottles & Engines**. |
+| First-run shaders hitch slightly on launch. | Cold `ShaderVault` Metal pipeline compilation on first draw. | Allow initial frame compilation to complete; subsequent runs reuse `ShaderVault` binaries. |

@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Pure ARM64EC Wine + FEX + DXMT Engine Bundle (`PR #17`, `#1`–`#3`, `#4`):**
+  - Added `engine-recipes/build-wine-arm64ec.sh`, `engine-recipes/build-fex-arm64ec.sh`, `engine-recipes/build-dxmt-arm64ec.sh`, and `engine-recipes/patches/wine-11.23-highmem-no-4k.patch`.
+  - Extended `engine-recipes/assemble-engine-bundle.sh` with `--arch arm64ec|osx64` to produce schema-validated `wine-11.23-arm64ec-fex-r1` (`arm64` Wine `11.23` + `FEX-darwin` `xtajit64.dll` + native `arm64` `DXMT v0.81` `winemetal.so` + `KosmicKrisp` Vulkan 1.4).
+  - Added `engine-recipes/probes/wow64_seh_smoke32.c` (`#4`) documenting the stock macOS 27 SIP/AMFI `com.apple.developer.cross-architecture-support` boundary for 32-bit `i386` WoW64.
+- **Minimal Self-Test Probe Harness (`PR #18`, `#14`):**
+  - Added `engine-recipes/probes/notover_test.c` (`14848` bytes PE32+ testing Win32 GUI windowing, `DXMT` D3D11 rendering on `Apple M5`, `Z:\` quarantine, and Steam env flags).
+  - Added `SelfTestHarnessRunner` (`notover doctor --self-test`), bundled `Resources/Probes/notover_test.exe` in `scripts/bundle-app.sh`, and exposed **Run test.exe Self-Test** inside `DiagnosticsView`.
+- **Standard vs. Advanced HIG Interface (`PR #19`, `#15`):**
+  - Simplified `NotOver.app` **Standard Mode** (`notover.advancedMode = false` default) to show only the Games grid, core management actions, single card Play/Stop status, and native **Settings** (`Cmd+,`).
+  - Moved technical infrastructure, PE inspection telemetry, DXMT/MetalFX controls, Engine/Sync pickers, console logs, and `test.exe` diagnostics behind **Advanced Mode** in `NotOverSettingsView`.
+- **Agentic Engineering Standard Documentation Suite (`#16`):**
+  - Replaced legacy `PRD.md` / `TECH_DOCS.md` with numbered SW-STE100 specs (`documentation/01_SRS.md` through `documentation/08_DECISION_LOG.md`), updated Requirements Traceability Matrix (`06_VV.md`), and SQA audit ledger (`07_SQA.md`).
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

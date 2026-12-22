@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Platform: macOS 27+ arm64](https://img.shields.io/badge/Platform-macOS%2027%2B%20(Apple%20Silicon)-black.svg)](./ARCHITECTURE.md)
 [![Stack: 100% FOSS](https://img.shields.io/badge/Runtime-100%25%20Open%20Source-success.svg)](./documentation/ENGINE_BUILD_SPEC.md)
-[![Privacy: Local First](https://img.shields.io/badge/Privacy-Zero%20Telemetry-informational.svg)](./documentation/PRD.md)
+[![Privacy: Local First](https://img.shields.io/badge/Privacy-Zero%20Telemetry-informational.svg)](./documentation/01_SRS.md)
 
 ---
 
@@ -15,7 +15,7 @@
 
 - **No commercial wrappers (`CrossOver`):** Bottle orchestration, Retina/DPI tuning, shader caching, and portable `.notover` game recipes should not sit behind a proprietary, paid wrapper. Keeping every layer 100% FOSS means any fix—from Wine driver patches to Chromium child-window rendering—can be audited, rebuilt, and shared openly.
 - **No proprietary graphics binaries (`Apple D3DMetal` / GPTK):** `D3DMetal` is closed-source, non-redistributable by license, and unpatchable when a swapchain, shader, or child-HWND bug breaks a game. `NotOver` uses open-source **DXMT** (1-hop D3D10/11 -> Metal) alongside **DXVK**, **`vkd3d-proton`**, and Mesa's **KosmicKrisp** Vulkan-on-Metal driver so every graphics bug can be fixed in source and legally redistributed.
-- **No Rosetta 2 lock-in:** Apple has already dated general-purpose Rosetta 2 support to end in macOS 28, giving `x86_64` Wine stacks a hard expiration date. `NotOver` is engineered around **Wine 11+ ARM64EC / WoW64 + `FEX-darwin`** so Wine, `DXMT`, and `KosmicKrisp` run natively as `arm64` Mach-O binaries, JIT-translating only guest Windows x86 code in-process. *(Today's bootstrap `wine-11.21-osx64-r1` bundle still uses an `x86_64` Wine slice, with pure `arm64ec` migration tracked as a core milestone.)*
+- **No Rosetta 2 lock-in:** Apple has already dated general-purpose Rosetta 2 support to end in macOS 28, giving `x86_64` Wine stacks a hard expiration date. `NotOver` runs on **Wine 11.23 ARM64EC + `FEX-darwin`** (`wine-11.23-arm64ec-fex-r1`) so Wine, `DXMT`, and `KosmicKrisp` execute natively as `arm64` Mach-O binaries while JIT-translating only guest 64-bit Windows code in-process, retaining `wine-11.21-osx64-r1` strictly as an optional macOS 27 diagnostic fallback.
 - **No 20+ GB Linux virtual machine (`fxgl` / `steamac`):** Hypervisor/VM stacks (`libkrun`, guest Linux rootfs + Mesa + Proton images) consume 20+ GB before a single game is installed, partition RAM away from macOS unified memory, and insert Virtio-GPU (`Venus`) IPC overhead between Vulkan and Metal. Running Wine directly in Darwin user-space gives `~0 MB` initial bottle overhead via APFS `clonefile(2)`, native CoreAudio/HID, and direct Metal access without booting a second OS.
 
 ![Stack Comparison](./docs/resources/01-stack-comparison.svg)
@@ -39,7 +39,7 @@
 | **Zero OS Virtualization** | Executes inside a single native macOS `arm64` Mach-O process (`wine` / `ntdll.so`). Zero `libkrun` VMs, zero duplicate Linux kernels, zero `Virtio-GPU Venus` IPC serialization. |
 | **Post-Rosetta CPU Translation** | Uses **Wine 11+ ARM64EC / WoW64** paired with **FEX-darwin** (`xtajit64.dll` & `xtajit.dll`) with 16KB Darwin page alignment and low-4GB reservation (`-Wl,-pagezero_size,0x4000`). Only game PE code is JIT-translated; Wine and graphics translators run as native M5 ARM64 code. |
 | **Minimum-Hop Metal 4 Graphics** | Routes **D3D10/11** directly to Metal in **1 hop** via **DXMT** (`arm64ec`), and routes **D3D9** (**DXVK**), **D3D12** (**vkd3d-proton**), and **Vulkan** via Mesa's conformant **KosmicKrisp** Vulkan 1.4-on-Metal 4 driver. |
-| **Static PE Smart Auto-Routing** | `NotOverPE` inspects COFF headers and `.idata` imports in `< 2 ms` before launch to configure DLL overrides, Vulkan ICDs, controller bindings, and Steamworks shims automatically. |
+| **Static PE Auto-Routing** | `NotOverPE` inspects COFF headers and `.idata` imports in `< 2 ms` before launch to configure DLL overrides, Vulkan ICDs, controller bindings, and Steamworks shims automatically. |
 | **Instant Zero-Copy Bottles** | Clones pre-initialized Golden Template Prefixes via Darwin's APFS **`clonefile(2)`** syscall in `< 15 ms` with `~0 MB` initial disk overhead and `Z:\` unmapped by default for host filesystem safety. |
 | **Global Shader Vault** | Persists compiled Metal / DXMT / KosmicKrisp / `vkd3d-proton` shader caches outside individual bottles so prefix resets never re-introduce shader compilation stutter. |
 | **CLI + Native SwiftUI Parity** | Built in **Swift 6** (`Package.swift`) with 100% shared actors powering both the scriptable `notover` CLI and the lightweight `@MainActor @Observable` `NotOver.app` GUI (`< 15 MB` total app size, `0` background daemons). |
@@ -61,14 +61,19 @@ Development follows a strict 6-cycle empirical escalation ladder:
 
 ## Documentation & Governance Index
 
+- **Software Requirements Specification (SRS):** [documentation/01_SRS.md](./documentation/01_SRS.md)
+- **Software Design Description (SDD):** [documentation/02_SDD.md](./documentation/02_SDD.md)
+- **Test Documentation Specification:** [documentation/03_TEST_SPEC.md](./documentation/03_TEST_SPEC.md)
+- **User Documentation & How-To Guide:** [documentation/04_USER_GUIDE.md](./documentation/04_USER_GUIDE.md)
+- **Software Configuration Management Plan (SCM):** [documentation/05_SCM.md](./documentation/05_SCM.md)
+- **Verification & Validation Plan (V&V / RTM):** [documentation/06_VV.md](./documentation/06_VV.md)
+- **Software Quality Assurance Plan (SQA):** [documentation/07_SQA.md](./documentation/07_SQA.md)
+- **Project Decision Log (`D-XXX` Register):** [documentation/08_DECISION_LOG.md](./documentation/08_DECISION_LOG.md)
 - **Master Visual Blueprint:** [ARCHITECTURE.md](./ARCHITECTURE.md)
-- **Product Requirements & Budgets:** [documentation/PRD.md](./documentation/PRD.md)
-- **Deep Systems & Swift 6 Spec:** [documentation/TECH_DOCS.md](./documentation/TECH_DOCS.md)
 - **FOSS Engine Build Recipes:** [documentation/ENGINE_BUILD_SPEC.md](./documentation/ENGINE_BUILD_SPEC.md)
 - **Git Conventions & SDLC Engine:** [documentation/GIT_AND_SDLC.md](./documentation/GIT_AND_SDLC.md)
 - **JSON Schema & Mach-O Contracts:** [contracts/](./contracts/)
 - **Strategic Release Roadmap (`v0.1.0` -> `v1.0.0`):** [roadmap_v1.0.0.md](./roadmap_v1.0.0.md)
-- **Tactical Cycle 0/1 Plan (Pico Park MMMVP):** [plan_v0_1_0.md](./plan_v0_1_0.md)
 - **Post-Rung-3 Engineering Plan & GitHub Issue Map:** [plan_post_rung3.md](./plan_post_rung3.md)
 - **Master SDLC Task Backlog:** [TASKS.md](./TASKS.md)
 - **Contribution & Clean-Room Rules:** [CONTRIBUTING.md](./CONTRIBUTING.md)
@@ -103,8 +108,8 @@ Development follows a strict 6-cycle empirical escalation ladder:
 6. **Hosted Engine Binaries & Gatekeeper Signing:**
    - `EngineCatalogDownloader` (`TASK-402`) is implemented and unit-tested, but **no prebuilt `.tar.zst` Engine Bundles are hosted on GitHub Releases yet** — building/assembling `wine-11.21-osx64-r1` locally via `engine-recipes/assemble-engine-bundle.sh` is still required.
    - `scripts/bundle-app.sh` uses ad-hoc Hardened Runtime signing (`codesign --sign -`), so `.dmg` builds distributed to other Macs will trigger macOS Gatekeeper warnings without Developer ID signing and notarization.
-7. **macOS 28 Rosetta 2 Removal (`osx64` vs Pure `arm64ec` Engine Bundle):**
-   - `NotOver.app`, `notover`, `KosmicKrisp` (`arm64` slice), and `FEX-darwin` (`xtajit64.dll` / `xtajit.dll`) are already `arm64` native, **but** the current `wine-11.21-osx64-r1` bundle still uses `x86_64` Mach-O `wine`, `wineserver`, `ntdll.so`, and `winemetal.so` binaries running under Rosetta 2. Once macOS 28 removes general-purpose Rosetta 2, surviving that transition requires compiling Wine 11+ (`--enable-archs=arm64ec,i386` for `aarch64-apple-darwin`) and DXMT (`winemetal.so`) as pure `arm64` Mach-O binaries.
+7. **32-Bit `i386` WoW64 Entitlement Gate (`#4` / `D-010`) vs. Pure `arm64ec-fex`:**
+   - The primary `wine-11.23-arm64ec-fex-r1` bundle runs Wine `11.23`, `winemetal.so`, `KosmicKrisp`, and `FEX-darwin` (`xtajit64.dll`) as native `arm64` Mach-O binaries with zero Rosetta 2 dependency, verified across Rung 0, `Papers, Please`, and `Factorio - Space Age` on stock macOS 27 SIP. However, 32-bit `i386` WoW64 low-4GB reservations require `com.apple.developer.cross-architecture-support` on stock SIP; `wine-11.21-osx64-r1` remains available as a diagnostic fallback for legacy 32-bit titles.
 
 ---
 
