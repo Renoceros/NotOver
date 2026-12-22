@@ -4,6 +4,7 @@ import NotOverCore
 import NotOverModels
 
 struct BottleSettingsSheet: View {
+    @AppStorage("notover.advancedMode") private var advancedMode = false
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: AppStore
     let bottleId: UUID
@@ -97,7 +98,7 @@ struct BottleSettingsSheet: View {
                         }
 
                         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 12) {
-                            if !store.engines.isEmpty {
+                            if advancedMode && !store.engines.isEmpty {
                                 GridRow {
                                     Text("Engine Bundle")
                                         .foregroundStyle(.secondary)
@@ -126,17 +127,19 @@ struct BottleSettingsSheet: View {
                                 .help("Windows OS version reported by Wine inside this bottle")
                             }
 
-                            GridRow {
-                                Text("Sync Primitive")
-                                    .foregroundStyle(.secondary)
-                                Picker("", selection: $syncPrimitive) {
-                                    ForEach(SyncPrimitive.allCases, id: \.self) { sync in
-                                        Text(sync.rawValue).tag(sync)
+                            if advancedMode {
+                                GridRow {
+                                    Text("Sync Primitive")
+                                        .foregroundStyle(.secondary)
+                                    Picker("", selection: $syncPrimitive) {
+                                        ForEach(SyncPrimitive.allCases, id: \.self) { sync in
+                                            Text(sync.rawValue).tag(sync)
+                                        }
                                     }
+                                    .labelsHidden()
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .help("Thread synchronization primitive (msync uses Mach semaphores for lowest overhead on macOS)")
                                 }
-                                .labelsHidden()
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .help("Thread synchronization primitive (msync uses Mach semaphores for lowest overhead on macOS)")
                             }
 
                             GridRow {
@@ -145,8 +148,10 @@ struct BottleSettingsSheet: View {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Toggle("Retina / HiDPI Mode (winemac.drv)", isOn: $retinaMode)
                                         .help("Render at native Apple Retina pixel density instead of scaled 1x resolution")
-                                    Toggle("Global ShaderVault Cache", isOn: $shaderVaultEnabled)
-                                        .help("Persist compiled Metal, DXMT, DXVK, and KosmicKrisp shaders across bottle resets")
+                                    if advancedMode {
+                                        Toggle("Global ShaderVault Cache", isOn: $shaderVaultEnabled)
+                                            .help("Persist compiled Metal, DXMT, DXVK, and KosmicKrisp shaders across bottle resets")
+                                    }
                                     Toggle("Virtual Desktop", isOn: $virtualDesktopEnabled)
                                         .help("Contain the game inside a fixed-size Wine virtual desktop window")
                                     if virtualDesktopEnabled {

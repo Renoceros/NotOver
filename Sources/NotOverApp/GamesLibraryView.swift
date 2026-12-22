@@ -3,6 +3,7 @@ import NotOverModels
 
 /// Primary home library view displaying installed Windows games as a visual card grid.
 struct GamesLibraryView: View {
+    @AppStorage("notover.advancedMode") private var advancedMode = false
     @Bindable var store: AppStore
     let onAddLocal: () -> Void
     let onRunInstaller: () -> Void
@@ -52,7 +53,7 @@ struct GamesLibraryView: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 20) {
-                            if !store.runningGameIds.isEmpty {
+                            if advancedMode && !store.runningGameIds.isEmpty {
                                 activeSessionsStrip
                             }
 
@@ -62,6 +63,7 @@ struct GamesLibraryView: View {
                                     GameGridCard(
                                         game: game,
                                         bottle: bottle,
+                                        advancedMode: advancedMode,
                                         isRunning: store.runningGameIds.contains(game.gameId),
                                         isStopping: store.stoppingGameIds.contains(game.gameId),
                                         isHovered: hoveredGameId == game.gameId,
@@ -134,20 +136,15 @@ struct GamesLibraryView: View {
             ForEach(store.games.filter { store.runningGameIds.contains($0.gameId) }) { activeGame in
                 let isStopping = store.stoppingGameIds.contains(activeGame.gameId)
                 HStack(spacing: 12) {
-                    if isStopping {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Circle()
-                            .fill(Color.green)
-                            .frame(width: 8, height: 8)
-                    }
+                    Circle()
+                        .fill(isStopping ? Color.orange : Color.green)
+                        .frame(width: 8, height: 8)
                     Text(activeGame.title)
                         .font(.callout.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if isStopping {
-                        Text("Shutting down bottle...")
+                        Text("Stopping...")
                             .font(.caption)
                             .foregroundStyle(.orange)
                     } else if let sample = store.liveTelemetry[activeGame.gameId] {
@@ -175,15 +172,7 @@ struct GamesLibraryView: View {
                     Button(role: .destructive) {
                         store.stopGame(activeGame)
                     } label: {
-                        if isStopping {
-                            HStack(spacing: 6) {
-                                ProgressView()
-                                    .controlSize(.small)
-                                Text("Shutting down...")
-                            }
-                        } else {
-                            Label("Stop", systemImage: "stop.fill")
-                        }
+                        Text(isStopping ? "Stopping..." : "Stop")
                     }
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
@@ -206,6 +195,7 @@ struct GamesLibraryView: View {
 private struct GameGridCard: View {
     let game: GameProfile
     let bottle: BottleConfig?
+    let advancedMode: Bool
     let isRunning: Bool
     let isStopping: Bool
     let isHovered: Bool
@@ -244,18 +234,7 @@ private struct GameGridCard: View {
 
                 VStack(alignment: .trailing) {
                     HStack(spacing: 6) {
-                        if isStopping {
-                            HStack(spacing: 4) {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                Text("Shutting down")
-                            }
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.orange.opacity(0.92), in: Capsule())
-                            .foregroundStyle(.white)
-                        } else if isRunning {
+                        if isRunning && !isStopping {
                             Text("Active")
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 8)
@@ -275,12 +254,14 @@ private struct GameGridCard: View {
                             } label: {
                                 Label("Edit Title, Icon & Launch...", systemImage: "pencil")
                             }
-                            Button {
-                                onOpenBottleSettings()
-                            } label: {
-                                Label("Display & Bottle Settings...", systemImage: "slider.horizontal.3")
+                            if advancedMode {
+                                Button {
+                                    onOpenBottleSettings()
+                                } label: {
+                                    Label("Display & Bottle Settings...", systemImage: "slider.horizontal.3")
+                                }
+                                .disabled(isRunning)
                             }
-                            .disabled(isRunning)
                             Button {
                                 onExportRecipe()
                             } label: {
@@ -291,10 +272,12 @@ private struct GameGridCard: View {
                             } label: {
                                 Label("Export .app Shortcut", systemImage: "arrow.up.forward.app")
                             }
-                            Button(role: .destructive) {
-                                onForceKillBottle()
-                            } label: {
-                                Label("Force Kill Wine Processes", systemImage: "xmark.octagon")
+                            if advancedMode {
+                                Button(role: .destructive) {
+                                    onForceKillBottle()
+                                } label: {
+                                    Label("Force Kill Wine Processes", systemImage: "xmark.octagon")
+                                }
                             }
                             Divider()
                             Button(role: .destructive) {
@@ -352,15 +335,19 @@ private struct GameGridCard: View {
                         .help(game.title)
 
                     HStack(spacing: 6) {
-                        Text(game.graphicsRoute.backend.shortDisplayName)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                        Text(
+                            advancedMode
+                                ? game.graphicsRoute.backend.shortDisplayName
+                                : (isStopping ? "Stopping..." : (isRunning ? "Running" : "Ready"))
+                        )
+                        .font(.caption)
+                        .foregroundStyle(isStopping ? .orange : (isRunning && !advancedMode ? .green : .secondary))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
 
                         Spacer(minLength: 4)
 
-                        if isRetinaHiDPI {
+                        if advancedMode && isRetinaHiDPI {
                             Text("Retina 2x")
                                 .font(.caption2.weight(.medium))
                                 .padding(.horizontal, 6)
@@ -406,18 +393,22 @@ private struct GameGridCard: View {
             Button("Edit Title, Icon & Launch...") {
                 onEditGame()
             }
-            Button("Display & Bottle Settings...") {
-                onOpenBottleSettings()
+            if advancedMode {
+                Button("Display & Bottle Settings...") {
+                    onOpenBottleSettings()
+                }
+                .disabled(isRunning)
             }
-            .disabled(isRunning)
             Button("Share / Export .notover...") {
                 onExportRecipe()
             }
             Button("Export .app Shortcut") {
                 onExportApp()
             }
-            Button("Force Kill Wine Processes", role: .destructive) {
-                onForceKillBottle()
+            if advancedMode {
+                Button("Force Kill Wine Processes", role: .destructive) {
+                    onForceKillBottle()
+                }
             }
             Divider()
             Button("Remove Game...", role: .destructive) {
