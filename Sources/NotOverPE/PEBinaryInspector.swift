@@ -566,8 +566,16 @@ public struct PEBinaryInspector: Sendable {
         var tagSet: Set<RuntimeTag> = []
         var matchedEngineTag = false
 
-        let hasUnityPlayer = combinedTokenFiles.contains("unityplayer.dll")
+        let hasUnityDataFiles = normalizedPaths.contains { path in
+            path.hasSuffix("_data/globalgamemanagers")
+                || path.hasSuffix("_data/boot.config")
+                || path.hasSuffix("_data/data.unity3d")
+        }
+        let hasUnityPlayer = combinedTokenFiles.contains("unityplayer.dll") || hasUnityDataFiles
         let hasGameAssembly = combinedTokenFiles.contains("gameassembly.dll")
+            || normalizedPaths.contains { path in
+                path.hasSuffix("_data/il2cpp_data") || path.contains("_data/il2cpp_data/")
+            }
         let hasUnityMono = normalizedPaths.contains { path in
             path == "monobleedingedge"
                 || path.hasPrefix("monobleedingedge/")
@@ -577,6 +585,8 @@ public struct PEBinaryInspector: Sendable {
                 || path.hasPrefix("mono/")
                 || path.contains("/mono/")
                 || path.hasSuffix("/mono")
+                || path.hasSuffix("_data/managed")
+                || path.contains("_data/managed/")
         } || combinedTokenFiles.contains("mono.dll") || combinedTokenFiles.contains("mono-2.0-bdwgc.dll")
 
         if hasUnityPlayer && hasGameAssembly {
@@ -648,13 +658,12 @@ public struct PEBinaryInspector: Sendable {
             tagSet.insert(.steamstubDrm)
         }
 
+        // Kernel anti-cheats known to fail under Wine/Proton (Vanguard, EAC, BattlEye, etc.)
         let anticheatMarkers = [
             "easyanticheat",
             "beservice",
             "vgk.sys",
             "eaanticheat",
-            "hoyokprotect",
-            "mhypbase",
             "mhyprot",
             "ace-game",
             "neacsafe"
@@ -666,6 +675,21 @@ public struct PEBinaryInspector: Sendable {
         }
         if hasKernelAnticheat {
             tagSet.insert(.kernelAnticheatUnsupported)
+        }
+
+        // Titles using HoYoKProtect / MHYPBase run user-mode in Proton when launched via steam.exe
+        // with SteamOS/SteamDeck signals (`umu-genshin`).
+        let protonSteamWrapperMarkers = [
+            "hoyokprotect",
+            "mhypbase"
+        ]
+        let needsProtonSteamWrapper = normalizedPaths.contains { path in
+            protonSteamWrapperMarkers.contains { marker in path.contains(marker) }
+        } || importedDLLs.contains { dll in
+            protonSteamWrapperMarkers.contains { marker in dll.contains(marker) }
+        }
+        if needsProtonSteamWrapper {
+            tagSet.insert(.protonSteamWrapper)
         }
 
         let orderedTagCandidates: [RuntimeTag] = [
@@ -681,6 +705,7 @@ public struct PEBinaryInspector: Sendable {
             .dinput8,
             .mfplatVideo,
             .steamstubDrm,
+            .protonSteamWrapper,
             .kernelAnticheatUnsupported
         ]
         let detectedRuntimeTags = orderedTagCandidates.filter { tagSet.contains($0) }

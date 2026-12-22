@@ -153,7 +153,7 @@ public struct EnvironmentSynthesizer: Sendable {
             }
         }
 
-        let dllStagingRules = Self.synthesizeDLLStagingRules(
+        var dllStagingRules = Self.synthesizeDLLStagingRules(
             backend: game.graphicsRoute.backend,
             resolvedEngine: resolvedEngine,
             prefixURL: standardizedPrefixURL
@@ -185,6 +185,35 @@ public struct EnvironmentSynthesizer: Sendable {
                 env["WINEDLLOVERRIDES"] = existingOverrides.isEmpty
                     ? "gameoverlayrenderer,gameoverlayrenderer64="
                     : "\(existingOverrides);gameoverlayrenderer,gameoverlayrenderer64="
+            }
+        } else if env["NOTOVER_USE_STEAM_WRAPPER"] != "0",
+                  game.peMetadata.detectedRuntimeTags.contains(.protonSteamWrapper)
+                    || env["NOTOVER_USE_STEAM_WRAPPER"] == "1" {
+            // Match Proton/umu behavior: games using HoYoKProtect/MHYPBase skip the Windows kernel driver
+            // init when started through steam.exe with Proton/SteamOS environment signaling.
+            env["SteamOS"] = env["SteamOS"] ?? "1"
+            env["SteamDeck"] = env["SteamDeck"] ?? "1"
+            env["SteamTenfoot"] = env["SteamTenfoot"] ?? "1"
+            env["WINE_DISABLE_VULKAN_OPWR"] = env["WINE_DISABLE_VULKAN_OPWR"] ?? "1"
+            let protonGameId = env["SteamGameId"] ?? game.steamIntegration.steamAppId.map(String.init) ?? "umu-genshin"
+            env["SteamGameId"] = protonGameId
+            env["SteamAppId"] = env["SteamAppId"] ?? protonGameId
+
+            let steamHelperCandidates = [
+                paths.rootURL.appendingPathComponent("SteamShim/x64/steam.exe", isDirectory: false),
+                Bundle.main.resourceURL?.appendingPathComponent("SteamShim/x64/steam.exe", isDirectory: false)
+            ].compactMap { $0 }
+
+            if let steamHelperURL = steamHelperCandidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) {
+                dllStagingRules.append(DLLStagingRule(
+                    sourceURL: steamHelperURL,
+                    destinationSubdirectory: "drive_c/windows/system32",
+                    dllFileName: "steam.exe"
+                ))
+                resolvedTargetExecutableURL = steamHelperURL
+                resolvedWindowsExecutablePath = "C:\\windows\\system32\\steam.exe"
+                resolvedWorkingDirectoryURL = workingDirectoryURL
+                resolvedArguments = [windowsDosPath ?? targetExecutableURL.path] + resolvedArguments
             }
         } else if game.peMetadata.detectedRuntimeTags.contains(.chromiumEmbedded) {
             // DXMT currently rejects cross-process D3D11 swapchains; keeping Chromium's GPU thread

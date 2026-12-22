@@ -42,6 +42,17 @@ if [[ -f "$REPO_ROOT/Sources/NotOverApp/Resources/NotOverLogoDark.png" ]]; then
   cp "$REPO_ROOT/Sources/NotOverApp/Resources/NotOverLogoDark.png" "$RESOURCES_DIR/NotOverLogoDark.png"
 fi
 
+if [[ -x "$REPO_ROOT/engine-recipes/steam-shim/build-steam-shim.sh" ]] && \
+   [[ -x "$REPO_ROOT/.toolchains/llvm-mingw/bin/x86_64-w64-mingw32-clang" || -n "$(command -v x86_64-w64-mingw32-clang 2>/dev/null || true)" ]]; then
+  "$REPO_ROOT/engine-recipes/steam-shim/build-steam-shim.sh" >/dev/null || true
+fi
+
+STEAM_SHIM_SRC="${NOTOVER_HOME:-$HOME/Library/Application Support/NotOver}/SteamShim"
+if [[ -f "$STEAM_SHIM_SRC/x64/steam.exe" ]]; then
+  mkdir -p "$RESOURCES_DIR/SteamShim/x64"
+  cp "$STEAM_SHIM_SRC/x64/steam.exe" "$RESOURCES_DIR/SteamShim/x64/steam.exe"
+fi
+
 ICON_BUNDLE="$REPO_ROOT/Sources/NotOverApp/Resources/AppIcon.icon"
 XCASSETS_DIR="$REPO_ROOT/Sources/NotOverApp/Resources/Assets.xcassets"
 if [[ -d "$ICON_BUNDLE" ]] && xcrun --find actool >/dev/null 2>&1; then

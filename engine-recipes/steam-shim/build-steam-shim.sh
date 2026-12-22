@@ -28,4 +28,11 @@ mkdir -p "$OUT_DIR/x64" "$OUT_DIR/x32"
   -o "$OUT_DIR/x32/steam_api.dll"
 "$LLVM_MINGW_ROOT/bin/llvm-strip" "$OUT_DIR/x32/steam_api.dll"
 
-echo "[PASS] Built NotOverSteamShim DLLs in $OUT_DIR"
+"$LLVM_MINGW_ROOT/bin/x86_64-w64-mingw32-clang" \
+  -std=c11 -O2 -Wall -Wextra -Werror -municode -mwindows \
+  "$SCRIPT_DIR/notover_steam_launcher.c" \
+  -ladvapi32 -luser32 -lshell32 \
+  -o "$OUT_DIR/x64/steam.exe"
+"$LLVM_MINGW_ROOT/bin/llvm-strip" "$OUT_DIR/x64/steam.exe"
+
+echo "[PASS] Built NotOverSteamShim DLLs and Proton steam.exe launcher helper in $OUT_DIR"

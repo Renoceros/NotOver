@@ -589,8 +589,14 @@ public final class AppStore {
                 }
 
                 let (engine, engineRootURL) = try await currentEngineRegistry.engine(id: bottle.engineId)
+                var activeGame = game
+                if let refreshedGame = self.graphicsRouter.refreshProfileIfNeeded(activeGame, engine: engine) {
+                    activeGame = refreshedGame
+                    try? await currentGameStore.saveGame(refreshedGame)
+                }
+
                 let plan = try EnvironmentSynthesizer(paths: currentPaths).synthesizeLaunchPlan(
-                    game: game,
+                    game: activeGame,
                     bottle: bottle,
                     prefixURL: prefixURL,
                     engine: engine,
@@ -626,7 +632,7 @@ public final class AppStore {
                 )
                 _ = await logForwardTask.value
 
-                var refreshed = game
+                var refreshed = activeGame
                 refreshed.latestBenchmark = BenchmarkRecord(
                     recordedAtUtc: ISO8601DateFormatter().string(from: Date()),
                     coldLaunchMs: summary.wallClockDurationMs,

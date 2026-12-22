@@ -112,14 +112,22 @@ struct EditGameSheet: View {
                 GridRow {
                     Text("Env Overrides")
                         .foregroundStyle(.secondary)
-                    TextEditor(text: $envText)
-                        .font(.caption.monospaced())
-                        .frame(height: 68)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(Color.primary.opacity(0.15), lineWidth: 1)
+                    VStack(alignment: .leading, spacing: 6) {
+                        TextEditor(text: $envText)
+                            .font(.caption.monospaced())
+                            .frame(height: 68)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(Color.primary.opacity(0.15), lineWidth: 1)
+                            )
+                            .help("Optional KEY=VALUE pairs, one per line")
+                        Toggle(
+                            "Allow unsupported anti-cheat override (NOTOVER_ALLOW_UNSUPPORTED_ANTICHEAT=1)",
+                            isOn: allowUnsupportedAntiCheatBinding
                         )
-                        .help("Optional KEY=VALUE pairs, one per line")
+                        .font(.caption)
+                        .help("Permit launching titles flagged with unsupported kernel anti-cheat markers")
+                    }
                 }
             }
 
@@ -188,6 +196,28 @@ struct EditGameSheet: View {
         if panel.runModal() == .OK, let url = panel.url {
             executablePath = url.path
         }
+    }
+
+    private var allowUnsupportedAntiCheatBinding: Binding<Bool> {
+        Binding(
+            get: {
+                Self.parseEnvironment(envText)["NOTOVER_ALLOW_UNSUPPORTED_ANTICHEAT"] == "1"
+            },
+            set: { enabled in
+                var lines = envText
+                    .split(whereSeparator: \.isNewline)
+                    .map(String.init)
+                    .filter { line in
+                        let key = line.split(separator: "=", maxSplits: 1).first?
+                            .trimmingCharacters(in: .whitespaces) ?? ""
+                        return key != "NOTOVER_ALLOW_UNSUPPORTED_ANTICHEAT"
+                    }
+                if enabled {
+                    lines.append("NOTOVER_ALLOW_UNSUPPORTED_ANTICHEAT=1")
+                }
+                envText = lines.joined(separator: "\n")
+            }
+        )
     }
 
     static func parseArguments(_ raw: String) -> [String] {

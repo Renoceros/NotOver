@@ -805,7 +805,16 @@ struct NotOverCLIEntry {
             throw NotOverError.configurationInvalid(reason: "No registered game matching '\(query)'")
         }
 
+        let bottleService = BottleCloneService(paths: paths)
+        var (bottle, _, prefixURL) = try bottleService.loadBottle(id: matchedGame.bottleId)
+        let registry = EngineRegistryActor(paths: paths)
+        let (engine, engineRootURL) = try await registry.engine(id: bottle.engineId)
+
         var effectiveGame = matchedGame
+        if let refreshedProfile = GraphicsRouter().refreshProfileIfNeeded(effectiveGame, engine: engine) {
+            effectiveGame = refreshedProfile
+            try? await store.saveGame(refreshedProfile)
+        }
         if cliArgs.contains("--metal-hud") {
             effectiveGame.graphicsRoute.metalHudEnabled = true
         }
@@ -831,9 +840,6 @@ struct NotOverCLIEntry {
         let recordBenchmark = cliArgs.contains("--record-benchmark")
         let timeoutSec = flagValue("--timeout", in: cliArgs).flatMap(Double.init)
 
-        let bottleService = BottleCloneService(paths: paths)
-        var (bottle, _, prefixURL) = try bottleService.loadBottle(id: effectiveGame.bottleId)
-
         // Ensure scoped G: mapping covers the game's host folder when outside prefix
         let exeURL = URL(fileURLWithPath: effectiveGame.executablePath).standardizedFileURL
         if !exeURL.path.hasPrefix(prefixURL.path) {
@@ -847,9 +853,6 @@ struct NotOverCLIEntry {
             mappings["g:"] = exeDir.path
             bottle.driveMappings = mappings
         }
-
-        let registry = EngineRegistryActor(paths: paths)
-        let (engine, engineRootURL) = try await registry.engine(id: bottle.engineId)
 
         var plan = try EnvironmentSynthesizer(paths: paths).synthesizeLaunchPlan(
             game: effectiveGame,

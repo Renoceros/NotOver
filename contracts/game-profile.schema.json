@@ -98,6 +98,7 @@
               "dinput8",
               "mfplat_video",
               "steamstub_drm",
+              "proton_steam_wrapper",
               "kernel_anticheat_unsupported"
             ]
           },

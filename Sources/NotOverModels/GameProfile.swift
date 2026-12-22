@@ -38,6 +38,7 @@ public enum RuntimeTag: String, Codable, Sendable, CaseIterable, Equatable {
     case dinput8
     case mfplatVideo = "mfplat_video"
     case steamstubDrm = "steamstub_drm"
+    case protonSteamWrapper = "proton_steam_wrapper"
     case kernelAnticheatUnsupported = "kernel_anticheat_unsupported"
 }
 

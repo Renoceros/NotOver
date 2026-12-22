@@ -565,6 +565,77 @@ struct NotOverCoreTests {
         }
     }
 
+    @Test("Synthesizes Proton steam.exe wrapper for .protonSteamWrapper games")
+    func protonSteamWrapperSynthesis() async throws {
+        try await withTemporaryAppPaths { paths, sandboxURL in
+            let engine = makeTestEngineManifest()
+            let engineRootURL = paths.enginesDirURL.appendingPathComponent(engine.engineId, isDirectory: true)
+
+            let shimDir = paths.rootURL.appendingPathComponent("SteamShim/x64", isDirectory: true)
+            try FileManager.default.createDirectory(at: shimDir, withIntermediateDirectories: true)
+            let steamExe = shimDir.appendingPathComponent("steam.exe")
+            try Data("MZ".utf8).write(to: steamExe)
+
+            let prefixURL = sandboxURL.appendingPathComponent("TestPrefix", isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: prefixURL.appendingPathComponent("drive_c/Games/Genshin", isDirectory: true),
+                withIntermediateDirectories: true
+            )
+            let gameExe = prefixURL.appendingPathComponent("drive_c/Games/Genshin/GenshinImpact.exe")
+            try Data("MZ".utf8).write(to: gameExe)
+
+            let bottle = BottleConfig(displayName: "Genshin Bottle", engineId: engine.engineId)
+            var game = GameProfile(
+                title: "Genshin Impact",
+                bottleId: bottle.bottleId,
+                executablePath: gameExe.path,
+                launchArguments: ["-windowed"],
+                ladderRung: 3,
+                peMetadata: PEMetadata(
+                    machine: .x86_64,
+                    is64Bit: true,
+                    subsystem: .windowsGui,
+                    sectionAlignmentBytes: 4096,
+                    importedGraphicsApis: [.d3d11, .dxgi],
+                    detectedRuntimeTags: [.unityMono, .protonSteamWrapper]
+                ),
+                graphicsRoute: GraphicsRoute(backend: .dxmtD3d11, vulkanIcd: .none),
+                steamIntegration: SteamIntegration(mode: .none)
+            )
+
+            let synthesizer = EnvironmentSynthesizer(paths: paths)
+            let wrappedPlan = try synthesizer.synthesizeLaunchPlan(
+                game: game,
+                bottle: bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRootURL
+            )
+
+            #expect(wrappedPlan.windowsExecutablePath == "C:\\windows\\system32\\steam.exe")
+            #expect(wrappedPlan.arguments == ["C:\\Games\\Genshin\\GenshinImpact.exe", "-windowed"])
+            #expect(wrappedPlan.environment["SteamOS"] == "1")
+            #expect(wrappedPlan.environment["SteamDeck"] == "1")
+            #expect(wrappedPlan.environment["SteamTenfoot"] == "1")
+            #expect(wrappedPlan.environment["SteamGameId"] == "umu-genshin")
+            #expect(wrappedPlan.environment["WINE_DISABLE_VULKAN_OPWR"] == "1")
+            #expect(wrappedPlan.dllStagingRules.contains {
+                $0.destinationSubdirectory == "drive_c/windows/system32" && $0.dllFileName == "steam.exe"
+            })
+
+            game.environmentOverrides = ["NOTOVER_USE_STEAM_WRAPPER": "0"]
+            let optOutPlan = try synthesizer.synthesizeLaunchPlan(
+                game: game,
+                bottle: bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRootURL
+            )
+            #expect(optOutPlan.windowsExecutablePath == "C:\\Games\\Genshin\\GenshinImpact.exe")
+            #expect(optOutPlan.arguments == ["-windowed"])
+        }
+    }
+
     // MARK: - GameCatalogStore CRUD Tests
 
     @Test("GameCatalogStore persists, lists in deterministic rung order, loads, and deletes GameProfiles")

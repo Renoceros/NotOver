@@ -1,5 +1,6 @@
 import Foundation
 import NotOverModels
+import NotOverPE
 
 public struct GraphicsRouter: Sendable {
     public init() {}
@@ -115,5 +116,28 @@ public struct GraphicsRouter: Sendable {
             metalHudEnabled: metalHudEnabled,
             metalFxSpatialScale: metalFxSpatialScale
         )
+    }
+
+    /// Re-inspects an existing profile's executable and companion files, returning an updated
+    /// profile (preserving manual overrides) when PE metadata or auto-route changes.
+    public func refreshProfileIfNeeded(_ game: GameProfile, engine: EngineManifest) -> GameProfile? {
+        let exeURL = URL(fileURLWithPath: game.executablePath).standardizedFileURL
+        guard FileManager.default.fileExists(atPath: exeURL.path),
+              let freshMeta = try? PEBinaryInspector().inspect(executableURL: exeURL, scanCompanionDirectory: true) else {
+            return nil
+        }
+
+        let updatedRoute: GraphicsRoute = (game.graphicsRoute.selectionMode == .autoFromPe)
+            ? resolveRoute(for: freshMeta, engine: engine, existingRoute: game.graphicsRoute)
+            : game.graphicsRoute
+
+        guard freshMeta != game.peMetadata || updatedRoute != game.graphicsRoute else {
+            return nil
+        }
+
+        var updated = game
+        updated.peMetadata = freshMeta
+        updated.graphicsRoute = updatedRoute
+        return updated
     }
 }

@@ -12,6 +12,7 @@ struct AddLocalExecutableSheet: View {
     @State private var steamAppIdText: String = ""
     @State private var ladderRung: Int = 1
     @State private var selectedEngineId: String = ""
+    @State private var selectedBottleId: String = ""
     @State private var previewMeta: PEMetadata?
     @State private var previewRoute: GraphicsRoute?
     @State private var detectedSidecar: NotOverRecipe?
@@ -69,7 +70,23 @@ struct AddLocalExecutableSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                if !store.engines.isEmpty {
+                if !store.bottles.isEmpty {
+                    GridRow {
+                        Text("Bottle")
+                            .foregroundStyle(.secondary)
+                        Picker("", selection: $selectedBottleId) {
+                            Text("Provision New Bottle (APFS Clone)").tag("")
+                            ForEach(store.bottles) { bottle in
+                                Text("Reuse: \(bottle.displayName)").tag(bottle.bottleId.uuidString)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .help("Reuse an existing bottle (auto-selected when the executable is already inside a bottle prefix) or clone a fresh bottle")
+                    }
+                }
+
+                if selectedBottleId.isEmpty && !store.engines.isEmpty {
                     GridRow {
                         Text("Engine Bundle")
                             .foregroundStyle(.secondary)
@@ -132,13 +149,14 @@ struct AddLocalExecutableSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .help("Close without adding a game")
-                Button("Provision Bottle & Add") {
+                Button(selectedBottleId.isEmpty ? "Provision Bottle & Add" : "Add to Bottle") {
                     let url = URL(fileURLWithPath: executablePath)
                     let resolvedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? url.deletingPathExtension().lastPathComponent
                         : title
                     let appId = Int(steamAppIdText.trimmingCharacters(in: .whitespacesAndNewlines))
                     let eng = selectedEngineId.isEmpty ? nil : selectedEngineId
+                    let existingBottle = UUID(uuidString: selectedBottleId)
                     let effectiveRecipe = applySidecar ? detectedSidecar : nil
                     let siblingIconURL = URL(fileURLWithPath: executablePath)
                         .deletingLastPathComponent()
@@ -149,6 +167,7 @@ struct AddLocalExecutableSheet: View {
                             title: resolvedTitle,
                             executableURL: url,
                             engineId: eng,
+                            existingBottleId: existingBottle,
                             steamAppId: appId,
                             ladderRung: ladderRung,
                             recipe: effectiveRecipe,
@@ -191,6 +210,17 @@ struct AddLocalExecutableSheet: View {
             return
         }
         do {
+            let cleanExePath = URL(fileURLWithPath: trimmed).standardizedFileURL.path
+            if let containingBottle = store.bottles.first(where: { bottle in
+                let prefixPath = store.paths.bottlesDirURL
+                    .appendingPathComponent(bottle.bottleId.uuidString, isDirectory: true)
+                    .appendingPathComponent("prefix", isDirectory: true)
+                    .standardizedFileURL.path
+                return cleanExePath.hasPrefix(prefixPath + "/")
+            }) {
+                selectedBottleId = containingBottle.bottleId.uuidString
+            }
+
             let res = try store.inspectPreview(executableURL: URL(fileURLWithPath: trimmed))
             previewMeta = res.metadata
             previewRoute = res.suggestedRoute

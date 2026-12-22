@@ -131,7 +131,16 @@ struct PEBinaryInspectorTests {
             data: baseExe,
             companionFileNames: ["HoYoKProtect.sys", "mhypbase.dll"]
         )
-        #expect(hoyo.detectedRuntimeTags.contains(.kernelAnticheatUnsupported))
+        #expect(hoyo.detectedRuntimeTags.contains(.protonSteamWrapper))
+        #expect(!hoyo.detectedRuntimeTags.contains(.kernelAnticheatUnsupported))
+
+        let embeddedUnity = try inspector.inspect(
+            data: baseExe,
+            companionFileNames: ["MyGame_Data/globalgamemanagers", "MyGame_Data/Managed/Assembly-CSharp.dll"]
+        )
+        #expect(embeddedUnity.detectedRuntimeTags.contains(.unityMono))
+        #expect(embeddedUnity.importedGraphicsApis.contains(.d3d11))
+        #expect(embeddedUnity.importedGraphicsApis.contains(.dxgi))
     }
 
     @Test("Parses Delay-Load Import Descriptors and all remaining GraphicsAPI variants")
