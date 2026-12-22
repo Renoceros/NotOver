@@ -2,6 +2,7 @@ import SwiftUI
 import NotOverModels
 
 struct GameInspectorView: View {
+    @AppStorage("notover.advancedMode") private var advancedMode = false
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: AppStore
     let game: GameProfile
@@ -33,9 +34,13 @@ struct GameInspectorView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 heroCard
-                graphicsRoutingSection
-                benchmarkSection
-                technicalDetailsSection
+                if advancedMode {
+                    graphicsRoutingSection
+                    benchmarkSection
+                    technicalDetailsSection
+                } else {
+                    standardOverviewSection
+                }
             }
             .padding(24)
             .frame(maxWidth: 980, alignment: .leading)
@@ -69,17 +74,13 @@ struct GameInspectorView: View {
                         .help(game.title)
 
                     if isStopping {
-                        HStack(spacing: 4) {
-                            ProgressView()
-                                .controlSize(.mini)
-                            Text("Shutting down...")
-                        }
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.orange.opacity(0.18), in: Capsule())
-                        .foregroundStyle(.orange)
-                        .fixedSize()
+                        Text("Stopping")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.orange.opacity(0.18), in: Capsule())
+                            .foregroundStyle(.orange)
+                            .fixedSize()
                     } else if isRunning {
                         Text("Running")
                             .font(.caption2.weight(.semibold))
@@ -91,32 +92,38 @@ struct GameInspectorView: View {
                     }
                 }
 
-                Text(displaySummary)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                if let sample = store.liveTelemetry[game.gameId] {
-                    Text(
-                        String(
-                            format: "PID %d · Footprint %.1f MB (Peak %.1f MB) · %.0fs",
-                            sample.pid,
-                            sample.physicalFootprintMb,
-                            sample.peakPhysicalFootprintMb,
-                            sample.elapsedSeconds
-                        )
-                    )
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.green)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                } else {
-                    Text(game.graphicsRoute.backend.displayLabel)
-                        .font(.caption)
+                if advancedMode {
+                    Text(displaySummary)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    if let sample = store.liveTelemetry[game.gameId] {
+                        Text(
+                            String(
+                                format: "PID %d · Footprint %.1f MB (Peak %.1f MB) · %.0fs",
+                                sample.pid,
+                                sample.physicalFootprintMb,
+                                sample.peakPhysicalFootprintMb,
+                                sample.elapsedSeconds
+                            )
+                        )
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.green)
+                        .lineLimit(1)
                         .truncationMode(.tail)
+                    } else {
+                        Text(game.graphicsRoute.backend.displayLabel)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                } else {
+                    Text(isStopping ? "Stopping game..." : (isRunning ? "Currently running" : "Ready to play"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -162,13 +169,15 @@ struct GameInspectorView: View {
                 .disabled(isRunning)
                 .help("Customize title, game icon, executable path, launch arguments, and environment overrides")
 
-                Button {
-                    showBottleSettings = true
-                } label: {
-                    Label("Display & Bottle", systemImage: "slider.horizontal.3")
+                if advancedMode {
+                    Button {
+                        showBottleSettings = true
+                    } label: {
+                        Label("Display & Bottle", systemImage: "slider.horizontal.3")
+                    }
+                    .disabled(isRunning)
+                    .help("Configure this game's APFS bottle: Retina 2x / 192 DPI scaling, Engine Bundle, Windows version, sync mode, and dependency verbs")
                 }
-                .disabled(isRunning)
-                .help("Configure this game's APFS bottle: Retina 2x / 192 DPI scaling, Engine Bundle, Windows version, sync mode, and dependency verbs")
 
                 Menu {
                     Button {
@@ -203,6 +212,29 @@ struct GameInspectorView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(Color.primary.opacity(0.1), lineWidth: 1)
         )
+    }
+
+    private var standardOverviewSection: some View {
+        GroupBox("Game Information") {
+            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
+                GridRow {
+                    Text("Executable:")
+                        .foregroundStyle(.secondary)
+                    Text(URL(fileURLWithPath: game.executablePath).lastPathComponent)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                if let bench = game.latestBenchmark, let status = bench.status {
+                    GridRow {
+                        Text("Compatibility:")
+                            .foregroundStyle(.secondary)
+                        Text(status.rawValue)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+        }
     }
 
     private var graphicsRoutingSection: some View {

@@ -30,6 +30,29 @@ struct NotOverApplication: App {
                 .keyboardShortcut("r", modifiers: [.command])
             }
         }
+
+        Settings {
+            NotOverSettingsView()
+        }
+    }
+}
+
+struct NotOverSettingsView: View {
+    @AppStorage("notover.advancedMode") private var advancedMode = false
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Advanced Mode", isOn: $advancedMode)
+                Text("Show Bottles & Engines, Console & Tools, PE inspection, ShaderVault, DXMT/ICD/MetalFX controls, and live runtime telemetry.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 440)
+        .fixedSize(horizontal: false, vertical: true)
+        .navigationTitle("Settings")
     }
 }
 
@@ -40,6 +63,7 @@ enum AppTab: Hashable {
 }
 
 struct RootWorkspaceView: View {
+    @AppStorage("notover.advancedMode") private var advancedMode = false
     @Bindable var store: AppStore
     @State private var selectedTab: AppTab = .library
     @State private var showAddLocalSheet = false
@@ -49,27 +73,47 @@ struct RootWorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            StatusBannerStrip(store: store, onOpenConsole: {
-                selectedTab = .diagnostics
-            })
-
-            TabView(selection: $selectedTab) {
-                Tab("Games", systemImage: "square.grid.2x2.fill", value: AppTab.library) {
-                    GamesLibraryView(
-                        store: store,
-                        onAddLocal: { showAddLocalSheet = true },
-                        onRunInstaller: { showRunInstallerSheet = true },
-                        onAddSteamDepot: { showSteamDepotSheet = true }
-                    )
+            StatusBannerStrip(
+                store: store,
+                advancedMode: advancedMode,
+                onOpenConsole: {
+                    if advancedMode {
+                        selectedTab = .diagnostics
+                    }
                 }
+            )
 
-                Tab("Bottles & Engines", systemImage: "shippingbox.fill", value: AppTab.infrastructure) {
-                    InfrastructureView(store: store)
-                }
+            if advancedMode {
+                TabView(selection: $selectedTab) {
+                    Tab("Games", systemImage: "square.grid.2x2.fill", value: AppTab.library) {
+                        GamesLibraryView(
+                            store: store,
+                            onAddLocal: { showAddLocalSheet = true },
+                            onRunInstaller: { showRunInstallerSheet = true },
+                            onAddSteamDepot: { showSteamDepotSheet = true }
+                        )
+                    }
 
-                Tab("Console & Tools", systemImage: "terminal.fill", value: AppTab.diagnostics) {
-                    DiagnosticsView(store: store)
+                    Tab("Bottles & Engines", systemImage: "shippingbox.fill", value: AppTab.infrastructure) {
+                        InfrastructureView(store: store)
+                    }
+
+                    Tab("Console & Tools", systemImage: "terminal.fill", value: AppTab.diagnostics) {
+                        DiagnosticsView(store: store)
+                    }
                 }
+            } else {
+                GamesLibraryView(
+                    store: store,
+                    onAddLocal: { showAddLocalSheet = true },
+                    onRunInstaller: { showRunInstallerSheet = true },
+                    onAddSteamDepot: { showSteamDepotSheet = true }
+                )
+            }
+        }
+        .onChange(of: advancedMode) { _, enabled in
+            if !enabled {
+                selectedTab = .library
             }
         }
         .toolbar {
@@ -149,6 +193,7 @@ struct RootWorkspaceView: View {
 
 struct StatusBannerStrip: View {
     let store: AppStore
+    let advancedMode: Bool
     let onOpenConsole: () -> Void
 
     var body: some View {
@@ -157,17 +202,19 @@ struct StatusBannerStrip: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
                 Text(error)
-                    .font(.caption.monospaced())
+                    .font(.caption)
                     .lineLimit(2)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Open Console") {
-                    onOpenConsole()
+                if advancedMode {
+                    Button("Open Console") {
+                        onOpenConsole()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("Switch to the Console & Tools tab to view full runtime logs")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .fixedSize()
-                .help("Switch to the Console & Tools tab to view full runtime logs")
                 Button("Dismiss") {
                     store.errorMessage = nil
                 }
@@ -179,7 +226,7 @@ struct StatusBannerStrip: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(Color.red.opacity(0.12))
-        } else if let status = store.statusMessage, store.isBusy || !store.runningGameIds.isEmpty {
+        } else if advancedMode, let status = store.statusMessage, store.isBusy || !store.runningGameIds.isEmpty {
             HStack(spacing: 10) {
                 if store.isBusy {
                     ProgressView()
