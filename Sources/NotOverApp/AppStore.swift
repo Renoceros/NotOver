@@ -528,17 +528,28 @@ public final class AppStore {
         }
     }
 
+    public func otherGamesCount(sharingBottleWith game: GameProfile) -> Int {
+        games.count { $0.gameId != game.gameId && $0.bottleId == game.bottleId }
+    }
+
     public func deleteGame(_ game: GameProfile, alsoDeleteBottle: Bool) async {
         do {
             try await gameStore.deleteGame(id: game.gameId)
-            if alsoDeleteBottle {
+            let sharedWithOtherGames = otherGamesCount(sharingBottleWith: game) > 0
+            if alsoDeleteBottle && !sharedWithOtherGames {
                 try? bottleService.deleteBottle(id: game.bottleId)
             }
             if selectedGameId == game.gameId {
                 selectedGameId = nil
             }
             await reloadAll()
-            statusMessage = "[DELETED] Removed '\(game.title)'."
+            if alsoDeleteBottle && !sharedWithOtherGames {
+                statusMessage = "[DELETED] Removed '\(game.title)' and its bottle."
+            } else if alsoDeleteBottle && sharedWithOtherGames {
+                statusMessage = "[REMOVED] Removed '\(game.title)'; kept shared bottle for remaining game entries."
+            } else {
+                statusMessage = "[REMOVED] Removed '\(game.title)' from library (bottle and installed files kept)."
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -906,6 +917,15 @@ public final class AppStore {
                 updated.executablePath = cleanExeURL.path
                 updated.workingDirectory = cleanExeURL.deletingLastPathComponent().path
                 updated.peMetadata = try peInspector.inspect(executableURL: cleanExeURL, scanCompanionDirectory: true)
+                if updated.graphicsRoute.selectionMode == .autoFromPe,
+                   let (bottle, _, _) = try? bottleService.loadBottle(id: updated.bottleId),
+                   let (engine, _) = try? await engineRegistry.engine(id: bottle.engineId) {
+                    updated.graphicsRoute = graphicsRouter.resolveRoute(
+                        for: updated.peMetadata,
+                        engine: engine,
+                        existingRoute: updated.graphicsRoute
+                    )
+                }
             }
 
             updated.launchArguments = launchArguments

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import NotOverCore
 import NotOverModels
 
 /// Sheet allowing users to customize a game's display title, icon artwork, launch arguments, and env overrides.
@@ -16,6 +17,7 @@ struct EditGameSheet: View {
     @State private var pickedIconURL: URL?
     @State private var pickedIconPreview: NSImage?
     @State private var resetCustomIcon: Bool = false
+    @State private var bottleCandidates: [InstallerExecutableCandidate] = []
     @State private var isSaving: Bool = false
 
     var body: some View {
@@ -91,6 +93,18 @@ struct EditGameSheet: View {
                         TextField("/path/to/game.exe", text: $executablePath)
                             .textFieldStyle(.roundedBorder)
                             .font(.caption.monospaced())
+                        if !bottleCandidates.isEmpty {
+                            Menu("From Bottle") {
+                                ForEach(bottleCandidates) { candidate in
+                                    Button(candidate.relativePath) {
+                                        executablePath = candidate.url.path
+                                    }
+                                }
+                            }
+                            .controlSize(.small)
+                            .fixedSize()
+                            .help("Switch to another Windows .exe inside this game's bottle without deleting the bottle")
+                        }
                         Button("Browse...") {
                             chooseExecutable()
                         }
@@ -170,6 +184,7 @@ struct EditGameSheet: View {
             if let env = game.environmentOverrides, !env.isEmpty {
                 envText = env.keys.sorted().map { "\($0)=\(env[$0] ?? "")" }.joined(separator: "\n")
             }
+            bottleCandidates = store.discoverBottleExecutables(bottleId: game.bottleId, preferredTitle: game.title)?.candidates ?? []
         }
     }
 

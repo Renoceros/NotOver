@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import NotOverCore
 import NotOverModels
 
 struct AddLocalExecutableSheet: View {
@@ -36,6 +37,23 @@ struct AddLocalExecutableSheet: View {
                             .onChange(of: executablePath) { _, newValue in
                                 runLiveInspect(path: newValue)
                             }
+                        if let bottleUUID = UUID(uuidString: selectedBottleId),
+                           let candidates = store.discoverBottleExecutables(bottleId: bottleUUID)?.candidates,
+                           !candidates.isEmpty {
+                            Menu("From Bottle") {
+                                ForEach(candidates) { candidate in
+                                    Button(candidate.relativePath) {
+                                        executablePath = candidate.url.path
+                                        if title.isEmpty {
+                                            title = candidate.url.deletingPathExtension().lastPathComponent
+                                        }
+                                        runLiveInspect(path: candidate.url.path)
+                                    }
+                                }
+                            }
+                            .fixedSize()
+                            .help("Pick an installed .exe directly from the selected bottle's drive_c")
+                        }
                         Button("Browse...") {
                             chooseExecutable()
                         }

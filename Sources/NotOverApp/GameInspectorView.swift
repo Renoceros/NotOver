@@ -9,6 +9,7 @@ struct GameInspectorView: View {
     @State private var showBottleSettings = false
     @State private var showEditGame = false
     @State private var showExportRecipe = false
+    @State private var gamePendingDeletion: GameProfile?
 
     private var isRunning: Bool {
         store.runningGameIds.contains(game.gameId)
@@ -49,6 +50,9 @@ struct GameInspectorView: View {
         }
         .sheet(isPresented: $showExportRecipe) {
             ExportRecipeSheet(store: store, game: game)
+        }
+        .gameDeleteConfirmation(game: $gamePendingDeletion, store: store) {
+            dismiss()
         }
     }
 
@@ -183,15 +187,12 @@ struct GameInspectorView: View {
                 .help("Export a shareable .notover recipe/bundle for friends, or create a Spotlight .app launcher")
 
                 Button(role: .destructive) {
-                    Task {
-                        await store.deleteGame(game, alsoDeleteBottle: true)
-                        dismiss()
-                    }
+                    gamePendingDeletion = game
                 } label: {
                     Image(systemName: "trash")
                 }
-                .accessibilityLabel("Delete Game Profile and Bottle")
-                .help("Delete this game profile and its isolated APFS bottle (original game files on disk are kept)")
+                .accessibilityLabel("Remove Game")
+                .help("Remove from library (keeping your bottle and files) or delete an unshared bottle")
                 .disabled(isRunning)
             }
             .fixedSize()

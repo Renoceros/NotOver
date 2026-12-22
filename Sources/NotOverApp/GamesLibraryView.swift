@@ -12,6 +12,7 @@ struct GamesLibraryView: View {
     @State private var bottleSettingsGame: GameProfile?
     @State private var editingGame: GameProfile?
     @State private var exportingGame: GameProfile?
+    @State private var gamePendingDeletion: GameProfile?
     @State private var selectedDetailGameId: UUID?
     @State private var hoveredGameId: UUID?
 
@@ -92,7 +93,7 @@ struct GamesLibraryView: View {
                                             store.forceStopBottleProcesses(bottleId: game.bottleId)
                                         },
                                         onDelete: {
-                                            Task { await store.deleteGame(game, alsoDeleteBottle: true) }
+                                            gamePendingDeletion = game
                                         }
                                     )
                                     .onHover { hovering in
@@ -125,6 +126,7 @@ struct GamesLibraryView: View {
         .sheet(item: $exportingGame) { game in
             ExportRecipeSheet(store: store, game: game)
         }
+        .gameDeleteConfirmation(game: $gamePendingDeletion, store: store)
     }
 
     private var activeSessionsStrip: some View {
@@ -416,12 +418,64 @@ private struct GameGridCard: View {
                 onForceKillBottle()
             }
             Divider()
-            Button("Delete Game & Bottle", role: .destructive) {
+            Button("Remove Game...", role: .destructive) {
                 onDelete()
             }
             .disabled(isRunning)
         }
         .help("Click to inspect \(game.title), or click Play to launch")
+    }
+}
+
+extension View {
+    /// Presents a two-choice confirmation dialog allowing users to remove a game entry
+    /// while preserving its bottle and installed files, or delete an unshared bottle.
+    func gameDeleteConfirmation(
+        game: Binding<GameProfile?>,
+        store: AppStore,
+        onDeleted: (@MainActor () -> Void)? = nil
+    ) -> some View {
+        let targetGame = game.wrappedValue
+        let isPresented = Binding<Bool>(
+            get: { game.wrappedValue != nil },
+            set: { presented in
+                if !presented {
+                    game.wrappedValue = nil
+                }
+            }
+        )
+        let otherGamesInBottle = targetGame.map { store.otherGamesCount(sharingBottleWith: $0) } ?? 0
+        let titleText = targetGame.map { "Remove \"\($0.title)\"?" } ?? "Remove Game?"
+
+        return confirmationDialog(titleText, isPresented: isPresented, titleVisibility: .visible) {
+            if let targetGame {
+                Button("Remove from Library Only (Keep Bottle & Files)") {
+                    Task {
+                        await store.deleteGame(targetGame, alsoDeleteBottle: false)
+                        game.wrappedValue = nil
+                        onDeleted?()
+                    }
+                }
+                if otherGamesInBottle == 0 {
+                    Button("Remove Game & Delete Bottle", role: .destructive) {
+                        Task {
+                            await store.deleteGame(targetGame, alsoDeleteBottle: true)
+                            game.wrappedValue = nil
+                            onDeleted?()
+                        }
+                    }
+                }
+                Button("Cancel", role: .cancel) {
+                    game.wrappedValue = nil
+                }
+            }
+        } message: {
+            if otherGamesInBottle > 0 {
+                Text("This removes the library entry while keeping the shared APFS bottle and installed files intact for your other \(otherGamesInBottle) game entry(s).")
+            } else {
+                Text("Remove only the library entry to re-add or fix a wrong executable without reinstalling. Deleting the bottle erases drive_c inside NotOver's bottle directory.")
+            }
+        }
     }
 }
 
