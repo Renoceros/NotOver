@@ -11,7 +11,8 @@ if [[ -z "${DEVELOPER_DIR:-}" && -d "/Applications/Xcode.app/Contents/Developer"
   export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 fi
 
-APP_VERSION="${1:-0.1.0}"
+APP_VERSION="${1:-0.3.0-m1}"
+APP_BUILD="${2:-1}"
 SIGN_IDENTITY="${NOTOVER_SIGN_IDENTITY:--}"
 APP_NAME="NotOver"
 APP_BUNDLE="$REPO_ROOT/build/${APP_NAME}.app"
@@ -103,7 +104,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
   <key>CFBundleShortVersionString</key>
   <string>${APP_VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>${APP_BUILD}</string>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>

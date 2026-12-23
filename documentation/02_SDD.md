@@ -75,7 +75,7 @@ JSON Schema (2020-12) files in `contracts/` lock on-disk formats:
 - `contracts/engine-manifest.schema.json`: `engineId`, `translationProfile` (`arm64ec-fex` or `x86_64-rosetta-diagnostic`), `archiveSha256`, `requiredEntitlements`, component descriptors, and relative binary/graphics paths.
 - `contracts/bottle-config.schema.json`: `bottleId`, `engineId`, `windowsVersion`, `syncPrimitive`, `exposeHostRootZ`, `display` (`retinaMode`, `dpi`, `virtualDesktop`), `installedVerbs`, and installer audit records.
 - `contracts/game-profile.schema.json`: `gameId`, `title`, `executableRelativePath`, `peMetadata`, `graphicsRoute` (`backend`, `vulkanIcd`, `dxmtMetalFxScale`, `dllOverrides`), `steamIntegration`, `verdict`, and `latestBenchmark`.
-- `contracts/notover-recipe.schema.json`: Portable `.notover` zip manifest bundling profile metadata, child process watch hints, launch arguments, and optional Windows installer payload.
+- `contracts/notover-recipe.schema.json`: Portable `.notover` zip manifest bundling profile metadata, ordered `installerSteps`, child process watch hints, launch arguments, and optional multi-part installer payloads (`> 4 GiB` Zip64 supported).
 
 ---
 
@@ -85,6 +85,8 @@ JSON Schema (2020-12) files in `contracts/` lock on-disk formats:
 - `PEBinaryInspector.inspect(executableURL:)` parses PE headers in memory without spawning external tools.
 - `GraphicsRouter.resolve(peMetadata:profileRouteOverride:)` deterministically maps `PEMetadata` to `GraphicsRoute`.
 - `EnvironmentSynthesizer.buildPlan(game:bottle:engine:vaultRoot:)` yields a pure `LaunchPlan` (`environment`, `arguments`, `stagedDLLs`, `workingDirectory`) validated cleanly in unit tests.
+- `GameInstallerService.orderInstallerSequence` and `discoverSiblingInstallers` sort multi-setup packs (`Base -> DLC -> Patch`) deterministically using token-subset dominance, role keywords, part numbers, and versions.
+- `NotOverRecipeService.exportNotOverArchive` stages files via APFS `clonefile(2)` and uses `/usr/bin/zip -0` Zip64 store mode for payloads above 32 MB, extracting via `/usr/bin/unzip`.
 - `SelfTestHarnessRunner.run(engine:probeURL:)` provisions an ephemeral APFS bottle, runs `notover_test.exe`, asserts `[PASS] notover_test`, and deletes the temporary bottle after reaping.
 
 ### 4.2 External API / Wire Protocol

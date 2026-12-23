@@ -16,6 +16,24 @@ public enum RecipeAcquisitionKind: String, Codable, Sendable, CaseIterable, Equa
     }
 }
 
+public struct RecipeInstallerStep: Codable, Sendable, Equatable, Identifiable {
+    public var fileName: String
+    public var arguments: [String]?
+    public var preferInnoextract: Bool?
+
+    public var id: String { fileName }
+
+    public init(
+        fileName: String,
+        arguments: [String]? = nil,
+        preferInnoextract: Bool? = nil
+    ) {
+        self.fileName = fileName
+        self.arguments = arguments
+        self.preferInnoextract = preferInnoextract
+    }
+}
+
 public struct RecipeAcquisitionSpec: Codable, Sendable, Equatable {
     public var kind: RecipeAcquisitionKind
     public var relativeExecutablePath: String?
@@ -24,8 +42,25 @@ public struct RecipeAcquisitionSpec: Codable, Sendable, Equatable {
     public var installerFileName: String?
     public var installerArguments: [String]?
     public var preferInnoextract: Bool?
+    public var installerSteps: [RecipeInstallerStep]?
     public var steamAppId: Int?
     public var downloadHintUrl: String?
+
+    public var resolvedInstallerSteps: [RecipeInstallerStep] {
+        if let installerSteps, !installerSteps.isEmpty {
+            return installerSteps
+        }
+        if let installerFileName, !installerFileName.isEmpty {
+            return [
+                RecipeInstallerStep(
+                    fileName: installerFileName,
+                    arguments: installerArguments,
+                    preferInnoextract: preferInnoextract
+                )
+            ]
+        }
+        return []
+    }
 
     public init(
         kind: RecipeAcquisitionKind,
@@ -35,6 +70,7 @@ public struct RecipeAcquisitionSpec: Codable, Sendable, Equatable {
         installerFileName: String? = nil,
         installerArguments: [String]? = nil,
         preferInnoextract: Bool? = nil,
+        installerSteps: [RecipeInstallerStep]? = nil,
         steamAppId: Int? = nil,
         downloadHintUrl: String? = nil
     ) {
@@ -42,9 +78,10 @@ public struct RecipeAcquisitionSpec: Codable, Sendable, Equatable {
         self.relativeExecutablePath = relativeExecutablePath
         self.relativeWorkingDirectory = relativeWorkingDirectory
         self.postInstallExecutableRelativePath = postInstallExecutableRelativePath
-        self.installerFileName = installerFileName
-        self.installerArguments = installerArguments
-        self.preferInnoextract = preferInnoextract
+        self.installerFileName = installerFileName ?? installerSteps?.first?.fileName
+        self.installerArguments = installerArguments ?? installerSteps?.first?.arguments
+        self.preferInnoextract = preferInnoextract ?? installerSteps?.first?.preferInnoextract
+        self.installerSteps = installerSteps
         self.steamAppId = steamAppId
         self.downloadHintUrl = downloadHintUrl
     }

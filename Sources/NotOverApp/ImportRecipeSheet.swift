@@ -14,6 +14,7 @@ struct ImportRecipeSheet: View {
     @State private var inspected: InspectedRecipePackage?
     @State private var inspectError: String?
     @State private var externalTargetPath: String = ""
+    @State private var externalInstallerURLs: [URL] = []
     @State private var selectedExistingBottleId: String = ""
     @State private var autoMatchedBottleName: String?
     @State private var launchAfterImport: Bool = true
@@ -96,7 +97,9 @@ struct ImportRecipeSheet: View {
         case .bundledFiles, .steamDepot:
             return true
         case .installerRequired:
-            return pkg.hasBundledPayload || !externalTargetPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return pkg.hasBundledPayload
+                || !externalInstallerURLs.isEmpty
+                || !externalTargetPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .externalExecutable:
             return !externalTargetPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
@@ -163,6 +166,21 @@ struct ImportRecipeSheet: View {
                         .font(.caption.monospaced())
                 }
 
+                let steps = r.acquisition.resolvedInstallerSteps
+                if steps.count > 1 || (r.acquisition.kind == .installerRequired && !steps.isEmpty) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(steps.count > 1 ? "Automated Installer Sequence (\(steps.count) steps):" : "Installer Step:")
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+                        ForEach(Array(steps.enumerated()), id: \.offset) { idx, step in
+                            Text("  \(idx + 1). \(step.fileName)\(step.preferInnoextract == true ? " [innoextract]" : "")")
+                                .font(.caption.monospaced())
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                }
+
                 if let hints = r.launchConfig.supervisedChildProcessHints, !hints.isEmpty {
                     Text("Chained Child Processes: \(hints.joined(separator: ", "))")
                         .font(.caption.monospaced())
@@ -208,7 +226,7 @@ struct ImportRecipeSheet: View {
                     HStack(spacing: 8) {
                         TextField(
                             r.acquisition.kind == .installerRequired
-                                ? "Select your downloaded installer (.exe / .msi)"
+                                ? "Select your downloaded setup(s) (.exe / .msi)"
                                 : "Select your downloaded \(r.acquisition.relativeExecutablePath ?? "game.exe")",
                             text: $externalTargetPath
                         )
@@ -232,10 +250,15 @@ struct ImportRecipeSheet: View {
                         }
 
                         Button("Browse...") {
-                            chooseExternalExecutable()
+                            chooseExternalExecutable(allowMultiple: r.acquisition.kind == .installerRequired)
                         }
                         .controlSize(.small)
                         .fixedSize()
+                    }
+                    if r.acquisition.kind == .installerRequired && externalInstallerURLs.count > 1 {
+                        Text("Queued \(externalInstallerURLs.count) external installers: \(externalInstallerURLs.map(\.lastPathComponent).joined(separator: " -> "))")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -318,24 +341,31 @@ struct ImportRecipeSheet: View {
         }
     }
 
-    private func chooseExternalExecutable() {
+    private func chooseExternalExecutable(allowMultiple: Bool) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Select File"
-        if panel.runModal() == .OK, let url = panel.url {
-            let cleanPath = url.standardizedFileURL.path
-            externalTargetPath = cleanPath
-            if let containingBottle = store.bottles.first(where: { bottle in
-                let driveC = store.paths.bottlesDirURL
-                    .appendingPathComponent(bottle.bottleId.uuidString, isDirectory: true)
-                    .appendingPathComponent("prefix/drive_c", isDirectory: true)
-                    .standardizedFileURL.path
-                return cleanPath.hasPrefix(driveC + "/")
-            }) {
-                selectedExistingBottleId = containingBottle.bottleId.uuidString
-                autoMatchedBottleName = nil
+        panel.allowsMultipleSelection = allowMultiple
+        panel.prompt = allowMultiple ? "Select Setup(s)" : "Select File"
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            if allowMultiple {
+                let ordered = GameInstallerService.orderInstallerSequence(panel.urls, preferredTitle: inspected?.recipe.title)
+                externalInstallerURLs = ordered
+                externalTargetPath = ordered.map(\.lastPathComponent).joined(separator: ", ")
+            } else if let url = panel.url {
+                externalInstallerURLs = []
+                let cleanPath = url.standardizedFileURL.path
+                externalTargetPath = cleanPath
+                if let containingBottle = store.bottles.first(where: { bottle in
+                    let driveC = store.paths.bottlesDirURL
+                        .appendingPathComponent(bottle.bottleId.uuidString, isDirectory: true)
+                        .appendingPathComponent("prefix/drive_c", isDirectory: true)
+                        .standardizedFileURL.path
+                    return cleanPath.hasPrefix(driveC + "/")
+                }) {
+                    selectedExistingBottleId = containingBottle.bottleId.uuidString
+                    autoMatchedBottleName = nil
+                }
             }
         }
     }
@@ -391,39 +421,30 @@ struct ImportRecipeSheet: View {
 
         case .installerRequired:
             let extPath = externalTargetPath.trimmingCharacters(in: .whitespacesAndNewlines)
-            let extURL = extPath.isEmpty ? nil : URL(fileURLWithPath: extPath)
+            let externalURLs: [URL]
+            if !externalInstallerURLs.isEmpty {
+                externalURLs = externalInstallerURLs
+            } else if !extPath.isEmpty {
+                externalURLs = [URL(fileURLWithPath: extPath)]
+            } else {
+                externalURLs = []
+            }
             Task {
                 do {
-                    let prepared = try await store.provisionBottleAndPrepareInstaller(
+                    let outcome = try await store.runRecipeInstallerSteps(
                         for: pkg,
-                        externalInstallerURL: extURL
+                        externalInstallerURLs: externalURLs
                     )
-                    let outcome: AppStore.InstallerRunOutcome
-                    if r.acquisition.preferInnoextract == true,
-                       GameInstallerService.findInnoextractExecutable() != nil {
-                        outcome = try await store.extractInnoSetupInstaller(
-                            installerURL: prepared.installerURL,
-                            target: .existingBottle(bottleId: prepared.bottle.bottleId),
-                            installFolderName: NotOverRecipeService.sanitizedFolderName(from: r.title),
-                            preferredTitle: r.title
-                        )
-                    } else {
-                        outcome = try await store.runGameInstaller(
-                            installerURL: prepared.installerURL,
-                            arguments: r.acquisition.installerArguments ?? [],
-                            target: .existingBottle(bottleId: prepared.bottle.bottleId),
-                            preferredTitle: r.title
-                        )
-                    }
 
                     let pool = outcome.newCandidates.isEmpty ? outcome.allUserExecutables : outcome.newCandidates
                     let targetRel = r.acquisition.postInstallExecutableRelativePath?.lowercased()
                     if let targetRel,
-                       let exact = pool.first(where: { $0.relativePath.lowercased() == targetRel }) {
+                       let exact = pool.first(where: { $0.relativePath.lowercased() == targetRel })
+                        ?? pool.first(where: { $0.relativePath.lowercased().hasSuffix("/\(URL(fileURLWithPath: targetRel).lastPathComponent)") }) {
                         await store.addGame(
                             title: r.title,
                             executableURL: exact.url,
-                            existingBottleId: prepared.bottle.bottleId,
+                            existingBottleId: outcome.bottle.bottleId,
                             steamAppId: r.acquisition.steamAppId,
                             ladderRung: r.ladderRung,
                             recipe: r,

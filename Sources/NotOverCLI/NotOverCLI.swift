@@ -462,7 +462,6 @@ struct NotOverCLIEntry {
         let bottle = try BottleCloneService(paths: paths).loadBottle(id: matched.bottleId).config
         let recipeService = NotOverRecipeService(paths: paths)
         let includeInstaller = args.contains("--include-installer")
-        let explicitInstaller = flagValue("--installer", in: args)
         let childHints = flagValue("--child-hints", in: args)?
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -472,27 +471,71 @@ struct NotOverCLIEntry {
         var payloadURLs: [URL] = []
         var installerFileName: String?
         var installerArgs: [String]?
-        var preferInnoextract: Bool?
+        var preferInnoextract: Bool? = args.contains("--prefer-innoextract") ? true : nil
+        var installerSteps: [RecipeInstallerStep]?
         var kind: RecipeAcquisitionKind = .externalExecutable
 
-        if let explicitInstaller {
-            let url = URL(fileURLWithPath: explicitInstaller).standardizedFileURL
-            guard FileManager.default.fileExists(atPath: url.path) else {
-                throw NotOverError.fileNotFound(path: url.path)
+        var explicitInstallerPaths: [String] = []
+        var i = 0
+        while i < args.count {
+            if args[i] == "--installer", i + 1 < args.count {
+                explicitInstallerPaths.append(args[i + 1])
+                i += 2
+            } else {
+                i += 1
+            }
+        }
+        let customTitle = flagValue("--title", in: args)
+
+        if !explicitInstallerPaths.isEmpty {
+            var urls: [URL] = []
+            for p in explicitInstallerPaths {
+                let url = URL(fileURLWithPath: p).standardizedFileURL
+                guard FileManager.default.fileExists(atPath: url.path) else {
+                    throw NotOverError.fileNotFound(path: url.path)
+                }
+                urls.append(url)
+            }
+            if urls.count == 1 && args.contains("--auto-sequence") {
+                urls = GameInstallerService.discoverSiblingInstallers(for: urls[0])
+            } else {
+                urls = GameInstallerService.orderInstallerSequence(urls, preferredTitle: customTitle ?? matched.title)
+            }
+
+            let installerService = GameInstallerService(paths: paths)
+            if preferInnoextract == nil && urls.allSatisfy({ installerService.isInnoSetupInstaller(installerURL: $0) }) {
+                preferInnoextract = true
             }
             kind = .installerRequired
-            installerFileName = url.lastPathComponent
+            installerFileName = urls.first?.lastPathComponent
+            installerSteps = urls.map {
+                RecipeInstallerStep(
+                    fileName: $0.lastPathComponent,
+                    arguments: nil,
+                    preferInnoextract: preferInnoextract
+                )
+            }
             if includeInstaller {
-                payloadURLs = NotOverRecipeService.installerCompanionFiles(for: url)
+                payloadURLs = NotOverRecipeService.installerCompanionFiles(forMany: urls)
             }
         } else if includeInstaller,
                   let discovered = recipeService.discoverInstallerSource(for: bottle, gameTitle: matched.title) {
-            let url = URL(fileURLWithPath: discovered.installerPath).standardizedFileURL
+            let seedUrl = URL(fileURLWithPath: discovered.installerPath).standardizedFileURL
+            let urls = args.contains("--auto-sequence")
+                ? GameInstallerService.discoverSiblingInstallers(for: seedUrl)
+                : [seedUrl]
             kind = .installerRequired
-            installerFileName = discovered.installerFileName
+            installerFileName = urls.first?.lastPathComponent ?? discovered.installerFileName
             installerArgs = (discovered.installerArguments?.isEmpty == false) ? discovered.installerArguments : nil
-            preferInnoextract = discovered.usedInnoextract
-            payloadURLs = NotOverRecipeService.installerCompanionFiles(for: url)
+            preferInnoextract = preferInnoextract ?? discovered.usedInnoextract
+            installerSteps = urls.map {
+                RecipeInstallerStep(
+                    fileName: $0.lastPathComponent,
+                    arguments: installerArgs,
+                    preferInnoextract: preferInnoextract
+                )
+            }
+            payloadURLs = NotOverRecipeService.installerCompanionFiles(forMany: urls)
         } else if let appId = matched.steamIntegration.steamAppId, appId > 0 {
             kind = .steamDepot
         }
@@ -507,17 +550,21 @@ struct NotOverCLIEntry {
             iconData = try? Data(contentsOf: siblingIcon)
         }
 
-        let recipe = recipeService.synthesizeRecipe(
+        var recipe = recipeService.synthesizeRecipe(
             from: matched,
             bottle: bottle,
             acquisitionKind: kind,
             installerFileName: installerFileName,
             installerArguments: installerArgs,
             preferInnoextract: preferInnoextract,
+            installerSteps: installerSteps,
             supervisedChildProcessHints: childHints,
             notes: notes,
             includeIcon: iconData != nil
         )
+        if let customTitle, !customTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            recipe.title = customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
 
         let outURL = URL(fileURLWithPath: outPath).standardizedFileURL
         try recipeService.exportNotOverArchive(
@@ -636,9 +683,9 @@ struct NotOverCLIEntry {
             passThroughArgs = Array(args[(dashDashIdx + 1)...])
         }
 
-        // Extract positional installer path without consuming flag values.
+        // Extract all positional installer paths without consuming flag values.
         let flagsWithValue: Set<String> = ["--bottle", "--name", "--engine", "--win", "--title", "--rung", "--steam-appid"]
-        var installerRaw: String?
+        var installerRaws: [String] = []
         var idx = 0
         while idx < cliArgs.count {
             let arg = cliArgs[idx]
@@ -650,17 +697,23 @@ struct NotOverCLIEntry {
                 idx += 1
                 continue
             }
-            installerRaw = arg
-            break
+            installerRaws.append(arg)
+            idx += 1
         }
 
-        guard let installerRaw else {
+        guard !installerRaws.isEmpty else {
             throw NotOverError.configurationInvalid(
-                reason: "Usage: notover install <path-to-installer> [--bottle <uuid> | --name <bottle-name>] [--auto-add]"
+                reason: "Usage: notover install <setup1.exe> [setup2.exe ...] [--auto-sequence] [--innoextract] [--bottle <uuid> | --name <bottle-name>] [--auto-add]"
             )
         }
 
-        let installerURL = URL(fileURLWithPath: installerRaw).standardizedFileURL
+        var installerURLs = installerRaws.map { URL(fileURLWithPath: $0).standardizedFileURL }
+        if installerURLs.count == 1 && cliArgs.contains("--auto-sequence") {
+            installerURLs = GameInstallerService.discoverSiblingInstallers(for: installerURLs[0])
+        } else {
+            installerURLs = GameInstallerService.orderInstallerSequence(installerURLs, preferredTitle: flagValue("--title", in: cliArgs))
+        }
+        let installerURL = installerURLs[0]
         let bottleService = BottleCloneService(paths: paths)
         let registry = EngineRegistryActor(paths: paths)
         let installerService = GameInstallerService(paths: paths)
@@ -711,74 +764,88 @@ struct NotOverCLIEntry {
             }
             let folderTitle = preferredTitle ?? installerURL.deletingPathExtension().lastPathComponent
             let destDir = try installerService.defaultInstallTargetDirectory(prefixURL: prefixURL, title: folderTitle)
-            print("[INNOEXTRACT] Unpacking '\(installerURL.lastPathComponent)' into '\(destDir.path)'...")
-            let outputCallback: (@Sendable (String) -> Void)?
-            if traceLogs {
-                outputCallback = { line in
-                    print("[INNOEXTRACT] \(line)")
+            for (stepIdx, stepURL) in installerURLs.enumerated() {
+                print("[INNOEXTRACT] Step \(stepIdx + 1)/\(installerURLs.count): Unpacking '\(stepURL.lastPathComponent)' into '\(destDir.path)'...")
+                let outputCallback: (@Sendable (String) -> Void)?
+                if traceLogs {
+                    outputCallback = { line in
+                        print("[INNOEXTRACT] \(line)")
+                    }
+                } else {
+                    outputCallback = nil
                 }
-            } else {
-                outputCallback = nil
-            }
-            let exitCode = try await installerService.runInnoextract(
-                installerURL: installerURL,
-                destinationDirectoryURL: destDir,
-                innoextractURL: innoextractURL,
-                onOutputLine: outputCallback
-            )
-            print("[INNOEXTRACT] Finished exit=\(exitCode)")
-            if exitCode != 0 {
-                throw NotOverError.configurationInvalid(reason: "innoextract failed with exit code \(exitCode).")
+                let exitCode = try await installerService.runInnoextract(
+                    installerURL: stepURL,
+                    destinationDirectoryURL: destDir,
+                    innoextractURL: innoextractURL,
+                    onOutputLine: outputCallback
+                )
+                print("[INNOEXTRACT] Step \(stepIdx + 1) exited=\(exitCode)")
+                if exitCode != 0 {
+                    throw NotOverError.configurationInvalid(reason: "innoextract failed with exit code \(exitCode) on '\(stepURL.lastPathComponent)'.")
+                }
             }
         } else {
-            let prepared = try installerService.synthesizeInstallerLaunchPlan(
-                installerURL: installerURL,
-                additionalArguments: passThroughArgs,
-                bottle: &bottle,
-                prefixURL: prefixURL,
-                engine: engine,
-                engineRootURL: engineRootURL,
-                bottleService: bottleService
-            )
-            var effectivePlan = prepared.plan
-            if traceLogs {
-                effectivePlan.environment["WINEDEBUG"] = "+err,+warn"
-            }
-            try bottleService.saveBottle(bottle)
-
-            print("[INSTALLER] Launching '\(installerURL.lastPathComponent)' inside bottle '\(bottle.displayName)' (\(bottle.bottleId.uuidString))")
-            let logBuffer = LogRingBuffer(capacity: 2000)
-            let streamTask: Task<Void, Never>? = traceLogs ? Task {
-                for await entry in await logBuffer.subscribe() {
-                    print("[\(entry.source.rawValue.uppercased())] \(entry.line)")
-                }
-            } : nil
-
-            let summary = try await WineProcessSupervisor().execute(plan: effectivePlan, logBuffer: logBuffer)
-            _ = await streamTask?.value
-
-            if prepared.mappedTemporaryInstallerDrive {
-                try? installerService.cleanupTemporaryInstallerDriveMapping(
+            for (stepIdx, stepURL) in installerURLs.enumerated() {
+                let prepared = try installerService.synthesizeInstallerLaunchPlan(
+                    installerURL: stepURL,
+                    additionalArguments: passThroughArgs,
                     bottle: &bottle,
                     prefixURL: prefixURL,
+                    engine: engine,
+                    engineRootURL: engineRootURL,
                     bottleService: bottleService
                 )
-            }
+                var effectivePlan = prepared.plan
+                if traceLogs {
+                    effectivePlan.environment["WINEDEBUG"] = "+err,+warn"
+                }
+                bottle.installerRecord = BottleInstallerRecord(
+                    installerPath: stepURL.path,
+                    installerFileName: stepURL.lastPathComponent,
+                    installerArguments: passThroughArgs.isEmpty ? nil : passThroughArgs,
+                    usedInnoextract: false
+                )
+                try bottleService.saveBottle(bottle)
 
-            print("[INSTALLER] Finished exit=\(summary.exitCode) duration=\(summary.wallClockDurationMs)ms cleanReap=\(summary.reaperCleanShutdown)")
-            if summary.exitCode != 0 && installerService.isInnoSetupInstaller(installerURL: installerURL) {
-                print("[HINT] Inno Setup detected and Wine setup exited \(summary.exitCode). Retry with '--innoextract --bottle \(bottle.bottleId.uuidString)' to unpack natively.")
+                print("[INSTALLER] Step \(stepIdx + 1)/\(installerURLs.count): Launching '\(stepURL.lastPathComponent)' inside bottle '\(bottle.displayName)' (\(bottle.bottleId.uuidString))")
+                let logBuffer = LogRingBuffer(capacity: 2000)
+                let streamTask: Task<Void, Never>? = traceLogs ? Task {
+                    for await entry in await logBuffer.subscribe() {
+                        print("[\(entry.source.rawValue.uppercased())] \(entry.line)")
+                    }
+                } : nil
+
+                let summary = try await WineProcessSupervisor().execute(plan: effectivePlan, logBuffer: logBuffer)
+                _ = await streamTask?.value
+
+                if prepared.mappedTemporaryInstallerDrive {
+                    try? installerService.cleanupTemporaryInstallerDriveMapping(
+                        bottle: &bottle,
+                        prefixURL: prefixURL,
+                        bottleService: bottleService
+                    )
+                }
+
+                print("[INSTALLER] Finished '\(stepURL.lastPathComponent)' exit=\(summary.exitCode) duration=\(summary.wallClockDurationMs)ms cleanReap=\(summary.reaperCleanShutdown)")
+                if summary.exitCode != 0 {
+                    if installerService.isInnoSetupInstaller(installerURL: stepURL) {
+                        print("[HINT] Inno Setup detected and Wine setup exited \(summary.exitCode). Retry with '--innoextract --bottle \(bottle.bottleId.uuidString)' to unpack natively.")
+                    }
+                    break
+                }
             }
         }
 
+        let lastStepURL = installerURLs.last ?? installerURL
         let newCandidates = installerService.diffAndRankNewExecutables(
             before: preSnapshot,
             in: prefixURL,
-            installerURL: installerURL,
+            installerURL: lastStepURL,
             preferredTitle: preferredTitle
         )
         let displayList = newCandidates.isEmpty
-            ? installerService.discoverAllUserExecutables(in: prefixURL, installerURL: installerURL, preferredTitle: preferredTitle)
+            ? installerService.discoverAllUserExecutables(in: prefixURL, installerURL: lastStepURL, preferredTitle: preferredTitle)
             : newCandidates
 
         if displayList.isEmpty {

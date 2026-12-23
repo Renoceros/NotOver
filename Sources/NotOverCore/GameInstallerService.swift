@@ -497,6 +497,186 @@ public struct GameInstallerService: Sendable {
         }
     }
 
+    // MARK: - Multi-Setup Ordering & Sibling Discovery
+
+    /// Deterministically orders multiple installer `.exe`/`.msi` URLs into execution sequence:
+    /// Base game installer -> Expansions / DLCs -> Patches / Updates -> Part numbers / Versions.
+    public static func orderInstallerSequence(_ urls: [URL], preferredTitle: String? = nil) -> [URL] {
+        var seen = Set<String>()
+        let unique = urls.map(\.standardizedFileURL).filter { url in
+            seen.insert(url.path).inserted
+        }
+        guard unique.count > 1 else { return unique }
+
+        let descriptors = unique.map { InstallerSequenceDescriptor(url: $0, preferredTitle: preferredTitle) }
+        let ordered = descriptors.sorted { lhs, rhs in
+            let lhsEffectiveTier = lhs.effectiveTier(against: descriptors)
+            let rhsEffectiveTier = rhs.effectiveTier(against: descriptors)
+            if lhsEffectiveTier != rhsEffectiveTier {
+                return lhsEffectiveTier < rhsEffectiveTier
+            }
+            if lhs.partIndex != rhs.partIndex {
+                switch (lhs.partIndex, rhs.partIndex) {
+                case let (a?, b?): return a < b
+                case (.none, .some): return true
+                case (.some, .none): return false
+                case (.none, .none): break
+                }
+            }
+            if lhs.wordTokens.count != rhs.wordTokens.count {
+                return lhs.wordTokens.count < rhs.wordTokens.count
+            }
+            if let versionOrder = compareVersionTuples(lhs.versionNumbers, rhs.versionNumbers),
+               versionOrder != .orderedSame {
+                return versionOrder == .orderedAscending
+            }
+            return lhs.fileName.localizedStandardCompare(rhs.fileName) == .orderedAscending
+        }
+        return ordered.map(\.url)
+    }
+
+    /// Scans the directory containing `installerURL` for sibling setup `.exe`/`.msi` packages belonging to the same game
+    /// (for example, base Factorio setup + Space Age expansion setup) and returns the ordered sequence.
+    public static func discoverSiblingInstallers(for installerURL: URL) -> [URL] {
+        let cleanURL = installerURL.standardizedFileURL
+        let fm = FileManager.default
+        let parentDir = cleanURL.deletingLastPathComponent()
+        guard let entries = try? fm.contentsOfDirectory(
+            at: parentDir,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return [cleanURL]
+        }
+
+        let seedDescriptor = InstallerSequenceDescriptor(url: cleanURL, preferredTitle: nil)
+        var candidates: [URL] = [cleanURL]
+
+        for entry in entries {
+            let std = entry.standardizedFileURL
+            if std == cleanURL { continue }
+            let isReg = (try? std.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) ?? false
+            guard isReg else { continue }
+            let ext = std.pathExtension.lowercased()
+            guard ext == "exe" || ext == "msi" else { continue }
+            let desc = InstallerSequenceDescriptor(url: std, preferredTitle: nil)
+            guard desc.looksLikeInstaller else { continue }
+            let overlap = seedDescriptor.anchorTokens.intersection(desc.anchorTokens)
+            if !overlap.isEmpty {
+                candidates.append(std)
+            }
+        }
+
+        return orderInstallerSequence(candidates)
+    }
+
+    private struct InstallerSequenceDescriptor {
+        private static let patchTokens: Set<String> = [
+            "patch", "hotfix", "update", "upgrade", "fix"
+        ]
+        private static let dlcTokens: Set<String> = [
+            "dlc", "expansion", "addon", "soundtrack", "ost", "season", "bonus", "artbook", "content"
+        ]
+        private static let genericBoilerplate: Set<String> = [
+            "setup", "install", "installer", "win64", "win32", "win", "x64", "x86", "exe", "msi", "gog"
+        ]
+
+        let url: URL
+        let fileName: String
+        let wordTokens: Set<String>
+        let anchorTokens: Set<String>
+        let versionNumbers: [Int]
+        let partIndex: Int?
+        let explicitRoleTier: Int
+        let looksLikeInstaller: Bool
+
+        init(url: URL, preferredTitle: String?) {
+            self.url = url
+            self.fileName = url.lastPathComponent
+            let stem = url.deletingPathExtension().lastPathComponent.lowercased()
+            let rawTokens = stem
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { !$0.isEmpty }
+
+            var words: [String] = []
+            var anchors: [String] = []
+            var numbers: [Int] = []
+            for tok in rawTokens {
+                if let intVal = Int(tok) {
+                    numbers.append(intVal)
+                } else {
+                    words.append(tok)
+                    if tok.count >= 3 && !Self.genericBoilerplate.contains(tok)
+                        && !Self.patchTokens.contains(tok) && !Self.dlcTokens.contains(tok) {
+                        anchors.append(tok)
+                    }
+                }
+            }
+            if let title = preferredTitle {
+                for tok in title.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
+                where tok.count >= 3 && Int(tok) == nil && !Self.genericBoilerplate.contains(tok) {
+                    _ = tok
+                }
+            }
+
+            self.wordTokens = Set(words)
+            self.anchorTokens = Set(anchors)
+            self.versionNumbers = numbers
+            self.looksLikeInstaller = words.contains("setup") || words.contains("install")
+                || words.contains("patch") || words.contains("dlc") || words.contains("update")
+                || url.pathExtension.lowercased() == "msi"
+
+            var parsedPart: Int?
+            for (idx, tok) in rawTokens.enumerated() {
+                if (tok == "part" || tok == "disc" || tok == "disk" || tok == "step"),
+                   idx + 1 < rawTokens.count, let num = Int(rawTokens[idx + 1]) {
+                    parsedPart = num
+                    break
+                }
+                for prefix in ["part", "disc", "disk", "step"] where tok.hasPrefix(prefix) {
+                    let suffix = String(tok.dropFirst(prefix.count))
+                    if let num = Int(suffix) {
+                        parsedPart = num
+                        break
+                    }
+                }
+            }
+            self.partIndex = parsedPart
+
+            if !Self.patchTokens.isDisjoint(with: wordTokens) {
+                self.explicitRoleTier = 2
+            } else if !Self.dlcTokens.isDisjoint(with: wordTokens) {
+                self.explicitRoleTier = 1
+            } else {
+                self.explicitRoleTier = 0
+            }
+        }
+
+        func effectiveTier(against all: [InstallerSequenceDescriptor]) -> Int {
+            if explicitRoleTier > 0 { return explicitRoleTier }
+            let cleanSelf = wordTokens.subtracting(Self.genericBoilerplate)
+            guard !cleanSelf.isEmpty else { return 0 }
+            // If another installer has strictly fewer clean word tokens that are all present in ours
+            // (e.g. "factorio" subset of "factorio space age"), treat ours as an expansion/add-on step.
+            for other in all where other.url != self.url {
+                let cleanOther = other.wordTokens.subtracting(Self.genericBoilerplate)
+                if !cleanOther.isEmpty && cleanOther.isSubset(of: cleanSelf) && cleanOther.count < cleanSelf.count {
+                    return 1
+                }
+            }
+            return 0
+        }
+    }
+
+    private static func compareVersionTuples(_ lhs: [Int], _ rhs: [Int]) -> ComparisonResult? {
+        guard !lhs.isEmpty && !rhs.isEmpty else { return nil }
+        let limit = min(lhs.count, rhs.count)
+        for i in 0..<limit where lhs[i] != rhs[i] {
+            return lhs[i] < rhs[i] ? .orderedAscending : .orderedDescending
+        }
+        return .orderedSame
+    }
+
     private static func deriveDisplayTitle(for exeURL: URL, relativePath: String) -> String {
         let exeBase = exeURL.deletingPathExtension().lastPathComponent
         let parts = relativePath.split(separator: "/").map(String.init)

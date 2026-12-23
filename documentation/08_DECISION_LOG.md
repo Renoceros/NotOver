@@ -71,3 +71,7 @@
 ### `D-009` — Minimal `< 32 KB` `notover_test.exe` Harness & Standard vs. Advanced HIG UI Split (`PR #18`, `PR #19`)
 - **Decided On:** `2026-12-23`
 - **Decision:** Add `engine-recipes/probes/notover_test.c` (`14848` bytes) bundled inside `Resources/Probes/notover_test.exe` for `notover doctor --self-test` and UI verification; default `NotOver.app` to clean **Standard Mode** (`notover.advancedMode = false`, single Play/Stop card control) and gate diagnostic/bottle tooling behind `Settings` (`Cmd+,`) **Advanced Mode**.
+
+### `D-013` — Ordered Multi-Setup Installer Queue & Info-ZIP Zip64 Store Mode for `.notover` (`#21`, `0.3.0-m1 (4)`)
+- **Decided On:** `2026-12-23`
+- **Decision:** Extend `NotOverRecipe` with backward-compatible `installerSteps` (`RecipeInstallerStep`) and add `GameInstallerService.orderInstallerSequence` (`Base -> Expansion/DLC -> Patch`) so multi-setup packs (e.g., Factorio base + Space Age `.bin` chunks) install sequentially into one bottle. Use APFS `clonefile(2)` staging plus `/usr/bin/zip -0` (store mode) for payloads `> 32 MB` and `/usr/bin/unzip` extraction after empirical testing proved `ditto -c -k` emits corrupt offsets above 4 GiB.

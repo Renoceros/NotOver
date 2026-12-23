@@ -40,6 +40,22 @@
           "items": { "type": "string" }
         },
         "preferInnoextract": { "type": "boolean" },
+        "installerSteps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["fileName"],
+            "properties": {
+              "fileName": { "type": "string", "minLength": 1 },
+              "arguments": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "preferInnoextract": { "type": "boolean" }
+            }
+          }
+        },
         "steamAppId": { "type": "integer", "minimum": 1 },
         "downloadHintUrl": { "type": "string" }
       }
