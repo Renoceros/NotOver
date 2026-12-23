@@ -153,18 +153,27 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
 </plist>
 EOF
 
+sign_macho_target() {
+  local target="$1"
+  if codesign --force --sign "$SIGN_IDENTITY" --options runtime --timestamp \
+      --entitlements "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist" \
+      "$target" 2>/dev/null; then
+    return 0
+  fi
+  echo "[WARN] Apple TSA timestamp unavailable for $(basename "$target"); signing with --timestamp=none."
+  codesign --force --sign "$SIGN_IDENTITY" --options runtime --timestamp=none \
+    --entitlements "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist" \
+    "$target"
+}
+
 if [[ "$SIGN_IDENTITY" == "-" ]]; then
   echo "[BUNDLE] Applying Hardened Runtime ad-hoc code signatures..."
   codesign --force --sign - --options runtime --timestamp=none "$MACOS_DIR/notover"
   codesign --force --sign - --options runtime --timestamp=none "$APP_BUNDLE"
 else
   echo "[BUNDLE] Signing with '${SIGN_IDENTITY}'..."
-  codesign --force --sign "$SIGN_IDENTITY" --options runtime --timestamp \
-    --entitlements "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist" \
-    "$MACOS_DIR/notover"
-  codesign --force --sign "$SIGN_IDENTITY" --options runtime --timestamp \
-    --entitlements "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist" \
-    "$APP_BUNDLE"
+  sign_macho_target "$MACOS_DIR/notover"
+  sign_macho_target "$APP_BUNDLE"
   codesign --verify --deep --strict "$APP_BUNDLE"
 fi
 
