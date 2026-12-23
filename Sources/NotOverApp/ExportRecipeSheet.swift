@@ -12,7 +12,8 @@ struct ExportRecipeSheet: View {
 
     @State private var acquisitionKind: RecipeAcquisitionKind = .externalExecutable
     @State private var includePayload: Bool = false
-    @State private var customInstallerPath: String = ""
+    @State private var installerURLs: [URL] = []
+    @State private var discoveredSiblingURLs: [URL] = []
     @State private var installerArgsText: String = ""
     @State private var preferInnoextract: Bool = false
     @State private var downloadHintUrl: String = ""
@@ -75,32 +76,117 @@ struct ExportRecipeSheet: View {
 
                 if acquisitionKind == .installerRequired {
                     GridRow {
-                        Text("Installer File")
+                        Text("Installer Steps")
                             .foregroundStyle(.secondary)
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 8) {
-                                TextField("Optional: bundle setup.exe / .msi (or leave blank if friend downloads it)", text: $customInstallerPath)
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(.caption.monospaced())
-                                    .onChange(of: customInstallerPath) { _, newVal in
-                                        updateInstallerStats(path: newVal)
-                                    }
-                                Button("Browse...") {
-                                    chooseInstallerFile()
+                                Button("Select Setup(s)...") {
+                                    chooseInstallerFiles(replace: true)
                                 }
                                 .controlSize(.small)
                                 .fixedSize()
-                                .help("Select an installer .exe/.msi to bundle (automatically includes matching -1.bin/.bin split chunks)")
-                                if !customInstallerPath.isEmpty {
-                                    Button("Clear") {
-                                        customInstallerPath = ""
-                                        autoDetectedInstallerNotice = nil
+                                .help("Select one or more setup .exe/.msi files to bundle in execution order (base -> DLC -> patch; includes matching -1.bin chunks)")
+
+                                Button("+ Add Setup...") {
+                                    chooseInstallerFiles(replace: false)
+                                }
+                                .controlSize(.small)
+                                .fixedSize()
+                                .disabled(installerURLs.isEmpty)
+                                .help("Add a DLC, expansion, or patch installer to the sequence")
+
+                                if installerURLs.count > 1 {
+                                    Button("Auto-Order") {
+                                        installerURLs = GameInstallerService.orderInstallerSequence(installerURLs, preferredTitle: game.title)
+                                        updateInstallerStats()
                                     }
                                     .controlSize(.small)
                                     .fixedSize()
-                                    .help("Export settings-only .notover without bundling the installer binary")
+                                }
+
+                                if !installerURLs.isEmpty {
+                                    Button("Clear") {
+                                        installerURLs = []
+                                        discoveredSiblingURLs = []
+                                        autoDetectedInstallerNotice = nil
+                                        updateInstallerStats()
+                                    }
+                                    .controlSize(.small)
+                                    .fixedSize()
+                                    .help("Export settings-only .notover without bundling installer binaries")
                                 }
                             }
+
+                            if installerURLs.isEmpty {
+                                Text("Leave empty to let your friend pick their downloaded setup(s), or select setup .exe/.msi file(s) to bundle inside .notover.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    ForEach(Array(installerURLs.enumerated()), id: \.element.path) { index, url in
+                                        HStack(spacing: 6) {
+                                            Text("\(index + 1).")
+                                                .font(.caption.monospaced().bold())
+                                                .foregroundStyle(.secondary)
+                                            Text(url.lastPathComponent)
+                                                .font(.caption.monospaced())
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                                .help(url.path)
+                                            Spacer()
+                                            if installerURLs.count > 1 {
+                                                Button {
+                                                    moveInstaller(from: index, offset: -1)
+                                                } label: {
+                                                    Image(systemName: "arrow.up")
+                                                }
+                                                .buttonStyle(.borderless)
+                                                .disabled(index == 0)
+
+                                                Button {
+                                                    moveInstaller(from: index, offset: 1)
+                                                } label: {
+                                                    Image(systemName: "arrow.down")
+                                                }
+                                                .buttonStyle(.borderless)
+                                                .disabled(index == installerURLs.count - 1)
+                                            }
+                                            Button {
+                                                installerURLs.remove(at: index)
+                                                updateInstallerStats()
+                                            } label: {
+                                                Image(systemName: "xmark.circle.fill")
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            .buttonStyle(.borderless)
+                                        }
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 3)
+                                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 4))
+                                    }
+                                }
+                            }
+
+                            if !discoveredSiblingURLs.isEmpty {
+                                HStack(spacing: 8) {
+                                    Text("Detected \(discoveredSiblingURLs.count) sibling setup(s) (e.g. DLC / base game)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("Include & Auto-Sequence") {
+                                        installerURLs = GameInstallerService.orderInstallerSequence(
+                                            installerURLs + discoveredSiblingURLs,
+                                            preferredTitle: game.title
+                                        )
+                                        discoveredSiblingURLs = []
+                                        updateInstallerStats()
+                                    }
+                                    .controlSize(.small)
+                                }
+                                .padding(6)
+                                .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                            }
+
                             if let notice = autoDetectedInstallerNotice {
                                 Text(notice)
                                     .font(.caption)
@@ -108,7 +194,7 @@ struct ExportRecipeSheet: View {
                             }
                             if let mb = estimatedInstallerMB {
                                 let binNote = installerCompanionCount > 0 ? " + \(installerCompanionCount) companion .bin chunk(s)" : ""
-                                Text(String(format: "Installer payload\(binNote): %.1f MB", mb))
+                                Text(String(format: "Total installer payload (\(installerURLs.count) setup(s)\(binNote)): %.1f MB", mb))
                                     .font(.caption.monospaced())
                                     .foregroundStyle(mb > 1500 ? .orange : .secondary)
                             }
@@ -118,7 +204,7 @@ struct ExportRecipeSheet: View {
                                     .font(.caption.monospaced())
                                 Toggle("Prefer innoextract", isOn: $preferInnoextract)
                                     .fixedSize()
-                                    .help("Extract Inno Setup installers without running GUI setup when innoextract is installed")
+                                    .help("Extract Inno Setup installers sequentially without running GUI setup when innoextract is installed")
                             }
                         }
                     }
@@ -212,13 +298,18 @@ struct ExportRecipeSheet: View {
                 } ?? false
                 if let detected, installerBelongsToThisGame {
                     acquisitionKind = .installerRequired
-                    customInstallerPath = detected.installerPath
-                    preferInnoextract = detected.usedInnoextract
+                    let seedURL = URL(fileURLWithPath: detected.installerPath)
+                    installerURLs = GameInstallerService.discoverSiblingInstallers(for: seedURL)
+                    let service = GameInstallerService()
+                    let allInno = installerURLs.allSatisfy { service.isInnoSetupInstaller(installerURL: $0) }
+                    preferInnoextract = detected.usedInnoextract || allInno
                     if let args = detected.installerArguments, !args.isEmpty {
                         installerArgsText = args.joined(separator: " ")
                     }
-                    autoDetectedInstallerNotice = "Auto-matched original installer: \(detected.installerFileName)"
-                    updateInstallerStats(path: detected.installerPath)
+                    autoDetectedInstallerNotice = installerURLs.count > 1
+                        ? "Auto-matched & ordered \(installerURLs.count) setup(s): \(installerURLs.map(\.lastPathComponent).joined(separator: " -> "))"
+                        : "Auto-matched original installer: \(detected.installerFileName)"
+                    updateInstallerStats()
                 } else {
                     acquisitionKind = .externalExecutable
                 }
@@ -241,9 +332,16 @@ struct ExportRecipeSheet: View {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         let installerArgs = EditGameSheet.parseArguments(installerArgsText)
-        let installerName = customInstallerPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let steps: [RecipeInstallerStep]? = installerURLs.isEmpty
             ? nil
-            : URL(fileURLWithPath: customInstallerPath).lastPathComponent
+            : installerURLs.map {
+                RecipeInstallerStep(
+                    fileName: $0.lastPathComponent,
+                    arguments: installerArgs.isEmpty ? nil : installerArgs,
+                    preferInnoextract: acquisitionKind == .installerRequired ? preferInnoextract : nil
+                )
+            }
+        let installerName = installerURLs.first?.lastPathComponent
 
         return store.synthesizeExportRecipe(
             for: game,
@@ -252,6 +350,7 @@ struct ExportRecipeSheet: View {
             installerFileName: installerName,
             installerArguments: installerArgs.isEmpty ? nil : installerArgs,
             preferInnoextract: acquisitionKind == .installerRequired ? preferInnoextract : nil,
+            installerSteps: steps,
             childHints: hints.isEmpty ? nil : hints,
             notes: notes
         )
@@ -271,10 +370,9 @@ struct ExportRecipeSheet: View {
         if acquisitionKind == .bundledFiles && includePayload {
             payloadURLs = [URL(fileURLWithPath: game.workingDirectory ?? URL(fileURLWithPath: game.executablePath).deletingLastPathComponent().path)]
         } else if acquisitionKind == .installerRequired {
-            let trimmedInstaller = customInstallerPath.trimmingCharacters(in: .whitespacesAndNewlines)
-            payloadURLs = trimmedInstaller.isEmpty
+            payloadURLs = installerURLs.isEmpty
                 ? []
-                : NotOverRecipeService.installerCompanionFiles(for: URL(fileURLWithPath: trimmedInstaller))
+                : NotOverRecipeService.installerCompanionFiles(forMany: installerURLs)
         } else {
             payloadURLs = []
         }
@@ -288,17 +386,29 @@ struct ExportRecipeSheet: View {
         dismiss()
     }
 
-    private func updateInstallerStats(path: String) {
-        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+    private func updateInstallerStats() {
+        guard !installerURLs.isEmpty else {
             installerCompanionCount = 0
             estimatedInstallerMB = nil
+            discoveredSiblingURLs = []
             return
         }
-        let targetURL = URL(fileURLWithPath: trimmed)
+        let currentURLs = installerURLs
+        let service = GameInstallerService()
+        if currentURLs.allSatisfy({ service.isInnoSetupInstaller(installerURL: $0) }) {
+            preferInnoextract = true
+        }
+        let currentSet = Set(currentURLs.map { $0.standardizedFileURL.path })
+        if let seed = currentURLs.first {
+            discoveredSiblingURLs = GameInstallerService.discoverSiblingInstallers(for: seed)
+                .filter { !currentSet.contains($0.standardizedFileURL.path) }
+        } else {
+            discoveredSiblingURLs = []
+        }
+
         Task.detached(priority: .utility) {
-            let files = NotOverRecipeService.installerCompanionFiles(for: targetURL)
-            let count = max(0, files.count - 1)
+            let files = NotOverRecipeService.installerCompanionFiles(forMany: currentURLs)
+            let count = max(0, files.count - currentURLs.count)
             let mb: Double? = files.isEmpty ? nil : Double(NotOverRecipeService.totalBytes(for: files)) / (1024.0 * 1024.0)
             await MainActor.run {
                 installerCompanionCount = count
@@ -307,14 +417,29 @@ struct ExportRecipeSheet: View {
         }
     }
 
-    private func chooseInstallerFile() {
+    private func moveInstaller(from index: Int, offset: Int) {
+        let dest = index + offset
+        guard installerURLs.indices.contains(index), installerURLs.indices.contains(dest) else { return }
+        installerURLs.swapAt(index, dest)
+    }
+
+    private func chooseInstallerFiles(replace: Bool) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Select Installer"
-        if panel.runModal() == .OK, let url = panel.url {
-            customInstallerPath = url.path
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Select Setup(s)"
+        var types: [UTType] = []
+        if let exeType = UTType(filenameExtension: "exe") { types.append(exeType) }
+        if let msiType = UTType(filenameExtension: "msi") { types.append(msiType) }
+        if !types.isEmpty {
+            panel.allowedContentTypes = types
+        }
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            let combined = replace ? panel.urls : (installerURLs + panel.urls)
+            installerURLs = GameInstallerService.orderInstallerSequence(combined, preferredTitle: game.title)
+            autoDetectedInstallerNotice = nil
+            updateInstallerStats()
         }
     }
 

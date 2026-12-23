@@ -176,5 +176,30 @@ struct ContractRoundTripTests {
         let data = try JSONEncoder().encode(recipe)
         let decoded = try JSONDecoder().decode(NotOverRecipe.self, from: data)
         #expect(decoded == recipe)
+        #expect(decoded.acquisition.resolvedInstallerSteps.count == 1)
+        #expect(decoded.acquisition.resolvedInstallerSteps.first?.fileName == "HoYoPlay_install_ua.exe")
+
+        let multiStepSpec = RecipeAcquisitionSpec(
+            kind: .installerRequired,
+            postInstallExecutableRelativePath: "Games/Factorio - Space Age/bin/x64/factorio.exe",
+            installerSteps: [
+                RecipeInstallerStep(fileName: "setup_factorio_2.0.11_(77293).exe", preferInnoextract: true),
+                RecipeInstallerStep(fileName: "setup_factorio_space_age_2.0.11_(77293).exe", preferInnoextract: true)
+            ]
+        )
+        let multiRecipe = NotOverRecipe(
+            title: "Factorio - Space Age",
+            acquisition: multiStepSpec,
+            bottleTemplate: RecipeBottleTemplate(),
+            launchConfig: RecipeLaunchConfig(graphicsRoute: GraphicsRoute(backend: .dxmtD3d11, vulkanIcd: .none))
+        )
+        let multiData = try JSONEncoder().encode(multiRecipe)
+        let multiDecoded = try JSONDecoder().decode(NotOverRecipe.self, from: multiData)
+        #expect(multiDecoded == multiRecipe)
+        #expect(multiDecoded.acquisition.resolvedInstallerSteps.map(\.fileName) == [
+            "setup_factorio_2.0.11_(77293).exe",
+            "setup_factorio_space_age_2.0.11_(77293).exe"
+        ])
+        #expect(multiDecoded.acquisition.installerFileName == "setup_factorio_2.0.11_(77293).exe")
     }
 }

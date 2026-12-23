@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import NotOverModels
 
@@ -39,6 +40,7 @@ public struct NotOverRecipeService: Sendable {
         installerFileName: String? = nil,
         installerArguments: [String]? = nil,
         preferInnoextract: Bool? = nil,
+        installerSteps: [RecipeInstallerStep]? = nil,
         supervisedChildProcessHints: [String]? = nil,
         notes: String? = nil,
         includeIcon: Bool = true
@@ -61,9 +63,10 @@ public struct NotOverRecipeService: Sendable {
             relativeExecutablePath: (acquisitionKind == .steamDepot) ? nil : relativeExe,
             relativeWorkingDirectory: ".",
             postInstallExecutableRelativePath: driveCRelative ?? relativeExe,
-            installerFileName: installerFileName,
-            installerArguments: installerArguments,
-            preferInnoextract: preferInnoextract,
+            installerFileName: installerFileName ?? installerSteps?.first?.fileName,
+            installerArguments: installerArguments ?? installerSteps?.first?.arguments,
+            preferInnoextract: preferInnoextract ?? installerSteps?.first?.preferInnoextract,
+            installerSteps: (installerSteps?.isEmpty == false) ? installerSteps : nil,
             steamAppId: game.steamIntegration.steamAppId,
             downloadHintUrl: downloadHintUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true
                 ? nil
@@ -207,14 +210,18 @@ public struct NotOverRecipeService: Sendable {
                         if fm.fileExists(atPath: dest.path) {
                             try fm.removeItem(at: dest)
                         }
-                        try fm.copyItem(at: item, to: dest)
+                        if clonefile(item.path, dest.path, 0) != 0 {
+                            try fm.copyItem(at: item, to: dest)
+                        }
                     }
                 } else {
                     let dest = payloadDir.appendingPathComponent(cleanSource.lastPathComponent, isDirectory: false)
                     if fm.fileExists(atPath: dest.path) {
                         try fm.removeItem(at: dest)
                     }
-                    try fm.copyItem(at: cleanSource, to: dest)
+                    if clonefile(cleanSource.path, dest.path, 0) != 0 {
+                        try fm.copyItem(at: cleanSource, to: dest)
+                    }
                 }
             }
         }
@@ -227,14 +234,30 @@ public struct NotOverRecipeService: Sendable {
             withIntermediateDirectories: true
         )
 
-        let (exitCode, stderr) = try runSystemTool(
-            executablePath: "/usr/bin/ditto",
-            arguments: ["-c", "-k", "--norsrc", stagingDir.path, archiveURL.path]
-        )
-        guard exitCode == 0 else {
-            throw NotOverError.configurationInvalid(
-                reason: "ditto failed creating '\(archiveURL.lastPathComponent)' (exit \(exitCode)): \(stderr)"
+        // Large payloads (> 32 MB) are typically pre-compressed installers/assets and can exceed 4 GiB;
+        // use Info-ZIP store mode (-0) for proper Zip64 offsets and fast staging without multi-minute deflate.
+        let payloadBytes = payloadSourceURLs.isEmpty ? 0 : Self.totalBytes(for: payloadSourceURLs)
+        if payloadBytes > 32 * 1024 * 1024 {
+            let (exitCode, stderr) = try runSystemTool(
+                executablePath: "/usr/bin/zip",
+                arguments: ["-q", "-r", "-0", archiveURL.path, "."],
+                currentDirectoryURL: stagingDir
             )
+            guard exitCode == 0 else {
+                throw NotOverError.configurationInvalid(
+                    reason: "zip failed creating '\(archiveURL.lastPathComponent)' (exit \(exitCode)): \(stderr)"
+                )
+            }
+        } else {
+            let (exitCode, stderr) = try runSystemTool(
+                executablePath: "/usr/bin/ditto",
+                arguments: ["-c", "-k", "--norsrc", stagingDir.path, archiveURL.path]
+            )
+            guard exitCode == 0 else {
+                throw NotOverError.configurationInvalid(
+                    reason: "ditto failed creating '\(archiveURL.lastPathComponent)' (exit \(exitCode)): \(stderr)"
+                )
+            }
         }
     }
 
@@ -301,12 +324,12 @@ public struct NotOverRecipeService: Sendable {
         defer { try? fm.removeItem(at: stagingDir) }
 
         let (exitCode, stderr) = try runSystemTool(
-            executablePath: "/usr/bin/ditto",
-            arguments: ["-x", "-k", archiveURL.path, stagingDir.path]
+            executablePath: "/usr/bin/unzip",
+            arguments: ["-q", "-o", archiveURL.path, "-d", stagingDir.path]
         )
         guard exitCode == 0 else {
             throw NotOverError.configurationInvalid(
-                reason: "ditto failed extracting '\(archiveURL.lastPathComponent)' (exit \(exitCode)): \(stderr)"
+                reason: "unzip failed extracting '\(archiveURL.lastPathComponent)' (exit \(exitCode)): \(stderr)"
             )
         }
 
@@ -444,15 +467,30 @@ public struct NotOverRecipeService: Sendable {
         return data
     }
 
-    private func runSystemTool(executablePath: String, arguments: [String]) throws -> (Int32, String) {
-        let (code, _, stderr) = try runSystemToolWithStdout(executablePath: executablePath, arguments: arguments)
+    private func runSystemTool(
+        executablePath: String,
+        arguments: [String],
+        currentDirectoryURL: URL? = nil
+    ) throws -> (Int32, String) {
+        let (code, _, stderr) = try runSystemToolWithStdout(
+            executablePath: executablePath,
+            arguments: arguments,
+            currentDirectoryURL: currentDirectoryURL
+        )
         return (code, stderr)
     }
 
-    private func runSystemToolWithStdout(executablePath: String, arguments: [String]) throws -> (Int32, String, String) {
+    private func runSystemToolWithStdout(
+        executablePath: String,
+        arguments: [String],
+        currentDirectoryURL: URL? = nil
+    ) throws -> (Int32, String, String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
+        if let currentDirectoryURL {
+            process.currentDirectoryURL = currentDirectoryURL
+        }
         let outPipe = Pipe()
         let errPipe = Pipe()
         process.standardOutput = outPipe
@@ -466,6 +504,21 @@ public struct NotOverRecipeService: Sendable {
             String(data: outData, encoding: .utf8) ?? "",
             String(data: errData, encoding: .utf8) ?? ""
         )
+    }
+
+    /// Gathers each installer alongside its matching split chunks (e.g. `-1.bin`, `-2.bin`) in sequence without duplicates.
+    public static func installerCompanionFiles(forMany installerURLs: [URL]) -> [URL] {
+        var seen = Set<String>()
+        var combined: [URL] = []
+        for installerURL in installerURLs {
+            for item in installerCompanionFiles(for: installerURL) {
+                let key = item.standardizedFileURL.path
+                if seen.insert(key).inserted {
+                    combined.append(item.standardizedFileURL)
+                }
+            }
+        }
+        return combined
     }
 
     public static func installerCompanionFiles(for installerURL: URL) -> [URL] {

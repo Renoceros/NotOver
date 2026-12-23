@@ -42,7 +42,7 @@
 1. **Host Orchestrator SemVer (`vMAJOR.MINOR.PATCH`):** Tags milestones `v0.1.0` (`Rung 1`), `v0.2.0` (`Rung 2`), `v0.3.0` (`Rung 3`), `v0.4.0` (`Rung 4`), and `v1.0.0` (`Rung 5`).
 2. **Engine Bundle Identifier (`<wine-ver>-<profile>-r<build>`):** Current active bundles are `wine-11.23-arm64ec-fex-r1` (`arm64ec-fex`, SHA-256 `577c7d74f02edba78ab3c1949c7e0e562964a1787d8d558cfefe2229bb5ee39d`) and fallback `wine-11.21-osx64-r1` (`x86_64-rosetta-diagnostic`).
 
-Release binaries are assembled deterministically via `scripts/bundle-app.sh` and `scripts/package-dist.sh`, signed with `contracts/entitlements.RuntimeHost.plist` and Developer ID certificates when present, and verified with `codesign --verify --deep --strict`.
+Release binaries are assembled deterministically via `scripts/bundle-app.sh` (`<short-version> <build-number>`, e.g. `0.3.0-m1 4`) and `scripts/package-dist.sh`, signed with `contracts/entitlements.RuntimeHost.plist` and Developer ID certificates when present, and verified with `codesign --verify --deep --strict`.
 
 ---
 

@@ -42,18 +42,18 @@
 4. Click **Play** on the game card inside the **Games** grid.
 5. Click **Stop** on the active card to shut down `wineserver` cleanly when finished.
 
-### Procedure 3.2: Run a Game Installer (`Run Installer`)
+### Procedure 3.2: Run Single or Multi-Setup Installers (`Run Installer`)
 1. Click **Run Installer** in the toolbar.
-2. Select the installer `.exe` or `.msi` file and choose a new isolated bottle or an existing bottle.
-3. Complete the Windows installer wizard inside the Wine window.
-4. Select the newly discovered game `.exe` candidate shown by `NotOver` after the installer closes.
-5. Click **Play** on the registered game card.
+2. Click **Select Setup(s)...** and choose one or more installer `.exe` or `.msi` files.
+3. Click **Include & Auto-Sequence** if `NotOver` detects a sibling expansion or base setup in the same folder.
+4. Click **Extract Directly** (for Inno Setup / GOG packs with `.bin` chunks) or **Run Installer**.
+5. Select the discovered game executable inside `drive_c` and click **Add to Library**.
 
 ### Procedure 3.3: Share or Import a `.notover` Game Bundle
-1. Right-click or open the game card menu (`...`) and select **Share / Export .notover...**.
-2. Choose whether to bundle the installer executable alongside launch overrides and icon metadata.
-3. Save the `.notover` archive and send it to another user.
-4. On the receiving Mac, click **Import .notover** in the toolbar, select the archive, and confirm setup.
+1. Open the game card menu (`...`) and select **Share / Export .notover...**.
+2. Choose **Installer Setup**, select one or more setup `.exe`/`.msi` files (auto-ordered `Base -> DLC`), or export recipe-only.
+3. Click **Export .notover File...** and save the archive (`> 4 GiB` multi-part `.bin` payloads are supported).
+4. On the receiving Mac, click **Import .notover**, select the archive, and click **Import & Setup**.
 
 ### Procedure 3.4: Enable Advanced Mode and Run `test.exe` Diagnostics
 1. Press `Cmd+,` or open **NotOver -> Settings...**.

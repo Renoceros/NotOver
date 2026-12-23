@@ -115,7 +115,8 @@ public final class AppStore {
         engineId: String? = nil
     ) throws -> (metadata: PEMetadata, suggestedRoute: GraphicsRoute?, sidecarRecipe: NotOverRecipe?) {
         let meta = try peInspector.inspect(executableURL: executableURL, scanCompanionDirectory: true)
-        let selectedEngine = engineId.flatMap { id in engines.first(where: { $0.id == id }) } ?? engines.first
+        let preferredDefault = engines.first(where: { $0.manifest.translationProfile == .arm64ecFex }) ?? engines.first
+        let selectedEngine = engineId.flatMap { id in engines.first(where: { $0.id == id }) } ?? preferredDefault
         let route = selectedEngine.map { graphicsRouter.resolveRoute(for: meta, engine: $0.manifest) }
         let sidecar = recipeService.detectSidecarRecipe(near: executableURL)
         return (meta, route, sidecar)
@@ -241,165 +242,9 @@ public final class AppStore {
         }
     }
 
-    public func runGameInstaller(
-        installerURL: URL,
-        arguments: [String],
-        target: InstallerBottleTarget,
-        preferredTitle: String? = nil
-    ) async throws -> InstallerRunOutcome {
-        isBusy = true
-        isConsoleExpanded = true
-        consoleEntries.removeAll()
-        errorMessage = nil
-        defer {
-            self.isBusy = false
-            self.activeInstallerSessionId = nil
-        }
-
-        let installerService = GameInstallerService(paths: paths)
-        var bottle: BottleConfig
-        let prefixURL: URL
-        let engine: EngineManifest
-        let engineRootURL: URL
-
-        switch target {
-        case let .newBottle(name, engineId, windowsVersion):
-            if let engineId, let matched = engines.first(where: { $0.id == engineId }) {
-                (engine, engineRootURL) = (matched.manifest, matched.rootURL)
-            } else {
-                (engine, engineRootURL) = try await engineRegistry.defaultEngine()
-            }
-            let created = try bottleService.createBottle(
-                displayName: name,
-                engine: engine,
-                engineRootURL: engineRootURL,
-                windowsVersion: windowsVersion
-            )
-            bottle = created.config
-            prefixURL = created.prefixURL
-
-        case let .existingBottle(bottleId):
-            let loaded = try bottleService.loadBottle(id: bottleId)
-            bottle = loaded.config
-            prefixURL = loaded.prefixURL
-            (engine, engineRootURL) = try await engineRegistry.engine(id: bottle.engineId)
-        }
-
-        let loadedOrCreatedBottle = bottle
-        var updatedBottleRecord = loadedOrCreatedBottle
-        _ = try? bottleService.syncExternalVolumesIfNeeded(bottle: &updatedBottleRecord, prefixURL: prefixURL)
-        updatedBottleRecord.installerRecord = BottleInstallerRecord(
-            installerPath: installerURL.standardizedFileURL.path,
-            installerFileName: installerURL.lastPathComponent,
-            installerArguments: nil,
-            usedInnoextract: true
-        )
-        try bottleService.saveBottle(updatedBottleRecord)
-
-        let preSnapshot = installerService.snapshotDriveCExecutables(prefixURL: prefixURL)
-        let prepared = try installerService.synthesizeInstallerLaunchPlan(
-            installerURL: installerURL,
-            additionalArguments: arguments,
-            bottle: &bottle,
-            prefixURL: prefixURL,
-            engine: engine,
-            engineRootURL: engineRootURL,
-            bottleService: bottleService
-        )
-        bottle.installerRecord = BottleInstallerRecord(
-            installerPath: installerURL.standardizedFileURL.path,
-            installerFileName: installerURL.lastPathComponent,
-            installerArguments: arguments.isEmpty ? nil : arguments,
-            usedInnoextract: false
-        )
-        try bottleService.saveBottle(bottle)
-
-        activeInstallerSessionId = prepared.plan.gameId
-        statusMessage = "[INSTALLER] Running '\(installerURL.lastPathComponent)' inside '\(bottle.displayName)'..."
-
-        let ts = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        let logURL = paths.logsDirURL.appendingPathComponent("\(ts)-installer-\(bottle.bottleId.uuidString).log")
-        let logBuffer = LogRingBuffer(capacity: 2000, logFileURL: logURL)
-        let forwardTask = Task { @MainActor in
-            for await entry in await logBuffer.subscribe() {
-                self.appendConsoleEntry(entry)
-            }
-        }
-
-        let summary: ProcessExitSummary
-        do {
-            summary = try await supervisor.execute(plan: prepared.plan, logBuffer: logBuffer)
-        } catch {
-            _ = await forwardTask.value
-            if prepared.mappedTemporaryInstallerDrive {
-                try? installerService.cleanupTemporaryInstallerDriveMapping(
-                    bottle: &bottle,
-                    prefixURL: prefixURL,
-                    bottleService: bottleService
-                )
-            }
-            errorMessage = error.localizedDescription
-            throw error
-        }
-        _ = await forwardTask.value
-
-        if prepared.mappedTemporaryInstallerDrive {
-            try? installerService.cleanupTemporaryInstallerDriveMapping(
-                bottle: &bottle,
-                prefixURL: prefixURL,
-                bottleService: bottleService
-            )
-        }
-
-        let newCandidates = installerService.diffAndRankNewExecutables(
-            before: preSnapshot,
-            in: prefixURL,
-            installerURL: installerURL,
-            preferredTitle: preferredTitle
-        )
-        let allUserExecutables = installerService.discoverAllUserExecutables(
-            in: prefixURL,
-            installerURL: installerURL,
-            preferredTitle: preferredTitle
-        )
-
-        await reloadAll()
-        statusMessage = "[INSTALLER] Finished '\(installerURL.lastPathComponent)' (exit=\(summary.exitCode), \(newCandidates.count) new exe(s))."
-        return InstallerRunOutcome(
-            bottle: bottle,
-            prefixURL: prefixURL,
-            exitCode: summary.exitCode,
-            cleanReap: summary.reaperCleanShutdown,
-            isInnoSetup: installerService.isInnoSetupInstaller(installerURL: installerURL),
-            hasInnoextractTool: GameInstallerService.findInnoextractExecutable() != nil,
-            usedInnoextract: false,
-            newCandidates: newCandidates,
-            allUserExecutables: allUserExecutables
-        )
-    }
-
-    public func extractInnoSetupInstaller(
-        installerURL: URL,
-        target: InstallerBottleTarget,
-        installFolderName: String,
-        preferredTitle: String? = nil
-    ) async throws -> InstallerRunOutcome {
-        guard let innoextractURL = GameInstallerService.findInnoextractExecutable() else {
-            throw NotOverError.configurationInvalid(
-                reason: "Open-source 'innoextract' is not installed. Run 'brew install innoextract' and retry."
-            )
-        }
-
-        isBusy = true
-        isConsoleExpanded = true
-        consoleEntries.removeAll()
-        errorMessage = nil
-        defer { self.isBusy = false }
-
-        let installerService = GameInstallerService(paths: paths)
-        let bottle: BottleConfig
-        let prefixURL: URL
-
+    private func resolveInstallerBottle(
+        target: InstallerBottleTarget
+    ) async throws -> (bottle: BottleConfig, prefixURL: URL, engine: EngineManifest, engineRootURL: URL) {
         switch target {
         case let .newBottle(name, engineId, windowsVersion):
             let engine: EngineManifest
@@ -415,25 +260,196 @@ public final class AppStore {
                 engineRootURL: engineRootURL,
                 windowsVersion: windowsVersion
             )
-            bottle = created.config
-            prefixURL = created.prefixURL
+            return (created.config, created.prefixURL, engine, engineRootURL)
 
         case let .existingBottle(bottleId):
             let loaded = try bottleService.loadBottle(id: bottleId)
-            bottle = loaded.config
-            prefixURL = loaded.prefixURL
+            let (engine, engineRootURL) = try await engineRegistry.engine(id: loaded.config.engineId)
+            return (loaded.config, loaded.prefixURL, engine, engineRootURL)
+        }
+    }
+
+    public func runGameInstaller(
+        installerURL: URL,
+        arguments: [String],
+        target: InstallerBottleTarget,
+        preferredTitle: String? = nil
+    ) async throws -> InstallerRunOutcome {
+        try await runGameInstallerSequence(
+            installerURLs: [installerURL],
+            perStepArguments: [arguments],
+            target: target,
+            preferredTitle: preferredTitle
+        )
+    }
+
+    /// Runs one or more Windows installers in sequence inside the same isolated bottle before diffing `drive_c`.
+    public func runGameInstallerSequence(
+        installerURLs: [URL],
+        perStepArguments: [[String]] = [],
+        target: InstallerBottleTarget,
+        preferredTitle: String? = nil
+    ) async throws -> InstallerRunOutcome {
+        guard !installerURLs.isEmpty else {
+            throw NotOverError.configurationInvalid(reason: "No installer executables were provided.")
         }
 
-        let loadedOrCreatedBottle = bottle
-        var updatedBottleRecord = loadedOrCreatedBottle
-        _ = try? bottleService.syncExternalVolumesIfNeeded(bottle: &updatedBottleRecord, prefixURL: prefixURL)
-        updatedBottleRecord.installerRecord = BottleInstallerRecord(
-            installerPath: installerURL.standardizedFileURL.path,
-            installerFileName: installerURL.lastPathComponent,
-            installerArguments: nil,
-            usedInnoextract: true
+        isBusy = true
+        isConsoleExpanded = true
+        consoleEntries.removeAll()
+        errorMessage = nil
+        defer {
+            self.isBusy = false
+            self.activeInstallerSessionId = nil
+        }
+
+        let installerService = GameInstallerService(paths: paths)
+        var (bottle, prefixURL, engine, engineRootURL) = try await resolveInstallerBottle(target: target)
+        _ = try? bottleService.syncExternalVolumesIfNeeded(bottle: &bottle, prefixURL: prefixURL)
+
+        let preSnapshot = installerService.snapshotDriveCExecutables(prefixURL: prefixURL)
+        let ts = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let logURL = paths.logsDirURL.appendingPathComponent("\(ts)-installer-\(bottle.bottleId.uuidString).log")
+        let logBuffer = LogRingBuffer(capacity: 2000, logFileURL: logURL)
+        let forwardTask = Task { @MainActor in
+            for await entry in await logBuffer.subscribe() {
+                self.appendConsoleEntry(entry)
+            }
+        }
+
+        var lastExitCode: Int32 = 0
+        var allCleanReap = true
+
+        for (index, rawURL) in installerURLs.enumerated() {
+            let stepURL = rawURL.standardizedFileURL
+            let stepArgs = index < perStepArguments.count ? perStepArguments[index] : (perStepArguments.first ?? [])
+            let prepared = try installerService.synthesizeInstallerLaunchPlan(
+                installerURL: stepURL,
+                additionalArguments: stepArgs,
+                bottle: &bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRootURL,
+                bottleService: bottleService
+            )
+            bottle.installerRecord = BottleInstallerRecord(
+                installerPath: stepURL.path,
+                installerFileName: stepURL.lastPathComponent,
+                installerArguments: stepArgs.isEmpty ? nil : stepArgs,
+                usedInnoextract: false
+            )
+            try bottleService.saveBottle(bottle)
+
+            activeInstallerSessionId = prepared.plan.gameId
+            let stepPrefix = installerURLs.count > 1 ? "Step \(index + 1)/\(installerURLs.count): " : ""
+            statusMessage = "[INSTALLER] \(stepPrefix)Running '\(stepURL.lastPathComponent)' inside '\(bottle.displayName)'..."
+            await logBuffer.append(
+                source: .supervisor,
+                line: "[INSTALLER] \(stepPrefix)\(stepURL.lastPathComponent)"
+            )
+
+            let stepSummary: ProcessExitSummary
+            do {
+                stepSummary = try await supervisor.execute(plan: prepared.plan, logBuffer: logBuffer)
+            } catch {
+                if prepared.mappedTemporaryInstallerDrive {
+                    try? installerService.cleanupTemporaryInstallerDriveMapping(
+                        bottle: &bottle,
+                        prefixURL: prefixURL,
+                        bottleService: bottleService
+                    )
+                }
+                await logBuffer.finishAllStreams()
+                _ = await forwardTask.value
+                errorMessage = error.localizedDescription
+                throw error
+            }
+
+            if prepared.mappedTemporaryInstallerDrive {
+                try? installerService.cleanupTemporaryInstallerDriveMapping(
+                    bottle: &bottle,
+                    prefixURL: prefixURL,
+                    bottleService: bottleService
+                )
+            }
+
+            lastExitCode = stepSummary.exitCode
+            allCleanReap = allCleanReap && stepSummary.reaperCleanShutdown
+            if stepSummary.exitCode != 0 {
+                break
+            }
+        }
+
+        await logBuffer.finishAllStreams()
+        _ = await forwardTask.value
+
+        let lastURL = installerURLs.last!.standardizedFileURL
+        let newCandidates = installerService.diffAndRankNewExecutables(
+            before: preSnapshot,
+            in: prefixURL,
+            installerURL: lastURL,
+            preferredTitle: preferredTitle
         )
-        try bottleService.saveBottle(updatedBottleRecord)
+        let allUserExecutables = installerService.discoverAllUserExecutables(
+            in: prefixURL,
+            installerURL: lastURL,
+            preferredTitle: preferredTitle
+        )
+
+        await reloadAll()
+        statusMessage = "[INSTALLER] Finished \(installerURLs.count) installer step(s) (exit=\(lastExitCode), \(newCandidates.count) new exe(s))."
+        return InstallerRunOutcome(
+            bottle: bottle,
+            prefixURL: prefixURL,
+            exitCode: lastExitCode,
+            cleanReap: allCleanReap,
+            isInnoSetup: installerURLs.allSatisfy { installerService.isInnoSetupInstaller(installerURL: $0) },
+            hasInnoextractTool: GameInstallerService.findInnoextractExecutable() != nil,
+            usedInnoextract: false,
+            newCandidates: newCandidates,
+            allUserExecutables: allUserExecutables
+        )
+    }
+
+    public func extractInnoSetupInstaller(
+        installerURL: URL,
+        target: InstallerBottleTarget,
+        installFolderName: String,
+        preferredTitle: String? = nil
+    ) async throws -> InstallerRunOutcome {
+        try await extractInnoSetupInstallerSequence(
+            installerURLs: [installerURL],
+            target: target,
+            installFolderName: installFolderName,
+            preferredTitle: preferredTitle
+        )
+    }
+
+    /// Unpacks one or more Inno Setup installers sequentially into the same game directory inside one bottle.
+    public func extractInnoSetupInstallerSequence(
+        installerURLs: [URL],
+        target: InstallerBottleTarget,
+        installFolderName: String,
+        preferredTitle: String? = nil
+    ) async throws -> InstallerRunOutcome {
+        guard !installerURLs.isEmpty else {
+            throw NotOverError.configurationInvalid(reason: "No installer executables were provided.")
+        }
+        guard let innoextractURL = GameInstallerService.findInnoextractExecutable() else {
+            throw NotOverError.configurationInvalid(
+                reason: "Open-source 'innoextract' is not installed. Run 'brew install innoextract' and retry."
+            )
+        }
+
+        isBusy = true
+        isConsoleExpanded = true
+        consoleEntries.removeAll()
+        errorMessage = nil
+        defer { self.isBusy = false }
+
+        let installerService = GameInstallerService(paths: paths)
+        var (bottle, prefixURL, _, _) = try await resolveInstallerBottle(target: target)
+        _ = try? bottleService.syncExternalVolumesIfNeeded(bottle: &bottle, prefixURL: prefixURL)
 
         let preSnapshot = installerService.snapshotDriveCExecutables(prefixURL: prefixURL)
         let destDir = try installerService.defaultInstallTargetDirectory(
@@ -441,50 +457,72 @@ public final class AppStore {
             title: installFolderName
         )
 
-        statusMessage = "[INNOEXTRACT] Unpacking '\(installerURL.lastPathComponent)' into '\(destDir.lastPathComponent)'..."
         let ts = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
         let logURL = paths.logsDirURL.appendingPathComponent("\(ts)-innoextract-\(bottle.bottleId.uuidString).log")
         let logBuffer = LogRingBuffer(capacity: 2000, logFileURL: logURL)
-        await logBuffer.append(source: .supervisor, line: "[INNOEXTRACT] \(innoextractURL.path) -g -m -d \"\(destDir.path)\" \"\(installerURL.path)\"")
-
         let forwardTask = Task { @MainActor in
             for await entry in await logBuffer.subscribe() {
                 self.appendConsoleEntry(entry)
             }
         }
 
-        let exitCode = try await installerService.runInnoextract(
-            installerURL: installerURL,
-            destinationDirectoryURL: destDir,
-            innoextractURL: innoextractURL,
-            onOutputLine: { line in
-                Task {
-                    await logBuffer.append(source: .stdout, line: line)
+        var lastExitCode: Int32 = 0
+        for (index, rawURL) in installerURLs.enumerated() {
+            let stepURL = rawURL.standardizedFileURL
+            bottle.installerRecord = BottleInstallerRecord(
+                installerPath: stepURL.path,
+                installerFileName: stepURL.lastPathComponent,
+                installerArguments: nil,
+                usedInnoextract: true
+            )
+            try bottleService.saveBottle(bottle)
+
+            let stepPrefix = installerURLs.count > 1 ? "Step \(index + 1)/\(installerURLs.count): " : ""
+            statusMessage = "[INNOEXTRACT] \(stepPrefix)Unpacking '\(stepURL.lastPathComponent)' into '\(destDir.lastPathComponent)'..."
+            await logBuffer.append(
+                source: .supervisor,
+                line: "[INNOEXTRACT] \(stepPrefix)\(innoextractURL.path) -g -m -d \"\(destDir.path)\" \"\(stepURL.path)\""
+            )
+
+            let exitCode = try await installerService.runInnoextract(
+                installerURL: stepURL,
+                destinationDirectoryURL: destDir,
+                innoextractURL: innoextractURL,
+                onOutputLine: { line in
+                    Task {
+                        await logBuffer.append(source: .stdout, line: line)
+                    }
                 }
+            )
+            await logBuffer.append(source: .supervisor, line: "[INNOEXTRACT] \(stepPrefix)Exited with code \(exitCode)")
+            lastExitCode = exitCode
+            if exitCode != 0 {
+                break
             }
-        )
-        await logBuffer.append(source: .supervisor, line: "[INNOEXTRACT] Exited with code \(exitCode)")
+        }
+
         await logBuffer.finishAllStreams()
         _ = await forwardTask.value
 
+        let lastURL = installerURLs.last!.standardizedFileURL
         let newCandidates = installerService.diffAndRankNewExecutables(
             before: preSnapshot,
             in: prefixURL,
-            installerURL: installerURL,
+            installerURL: lastURL,
             preferredTitle: preferredTitle
         )
         let allUserExecutables = installerService.discoverAllUserExecutables(
             in: prefixURL,
-            installerURL: installerURL,
+            installerURL: lastURL,
             preferredTitle: preferredTitle
         )
 
         await reloadAll()
-        statusMessage = "[INNOEXTRACT] Unpacked '\(installerURL.lastPathComponent)' (exit=\(exitCode), \(newCandidates.count) new exe(s))."
+        statusMessage = "[INNOEXTRACT] Unpacked \(installerURLs.count) step(s) (exit=\(lastExitCode), \(newCandidates.count) new exe(s))."
         return InstallerRunOutcome(
-            bottle: updatedBottleRecord,
+            bottle: bottle,
             prefixURL: prefixURL,
-            exitCode: exitCode,
+            exitCode: lastExitCode,
             cleanReap: true,
             isInnoSetup: true,
             hasInnoextractTool: true,
@@ -985,11 +1023,13 @@ public final class AppStore {
         installerFileName: String?,
         installerArguments: [String]?,
         preferInnoextract: Bool?,
+        installerSteps: [RecipeInstallerStep]? = nil,
         childHints: [String]?,
         notes: String?
     ) -> NotOverRecipe {
+        let preferredDefault = engines.first(where: { $0.manifest.translationProfile == .arm64ecFex }) ?? engines.first
         let bottle = bottles.first(where: { $0.bottleId == game.bottleId })
-            ?? BottleConfig(displayName: "\(game.title) Bottle", engineId: engines.first?.id ?? "wine-11.21-osx64-r1")
+            ?? BottleConfig(displayName: "\(game.title) Bottle", engineId: preferredDefault?.id ?? "wine-11.23-arm64ec-fex-r1")
         return recipeService.synthesizeRecipe(
             from: game,
             bottle: bottle,
@@ -998,6 +1038,7 @@ public final class AppStore {
             installerFileName: installerFileName,
             installerArguments: installerArguments,
             preferInnoextract: preferInnoextract,
+            installerSteps: installerSteps,
             supervisedChildProcessHints: childHints,
             notes: notes,
             includeIcon: GameIconCache.shared.icon(for: game) != nil
@@ -1171,6 +1212,132 @@ public final class AppStore {
         }
 
         return (updatedBottle, resolvedInstallerURL, created.prefixURL)
+    }
+
+    /// Provisions an isolated bottle and runs all installer steps defined in a `.notover` recipe in order
+    /// (supporting both single installers and multi-setup base + DLC/patch sequences).
+    public func runRecipeInstallerSteps(
+        for inspected: InspectedRecipePackage,
+        externalInstallerURLs: [URL] = []
+    ) async throws -> InstallerRunOutcome {
+        let recipe = inspected.recipe
+        let preferredId = recipe.bottleTemplate.preferredEngineId
+        let enginePair: (manifest: EngineManifest, rootURL: URL)
+        if let preferredId, let matched = engines.first(where: { $0.id == preferredId }) {
+            enginePair = (matched.manifest, matched.rootURL)
+        } else {
+            enginePair = try await engineRegistry.defaultEngine()
+        }
+
+        let created = try bottleService.createBottle(
+            displayName: "\(recipe.title) Bottle",
+            engine: enginePair.manifest,
+            engineRootURL: enginePair.rootURL,
+            windowsVersion: recipe.bottleTemplate.windowsVersion
+        )
+
+        let updatedBottle = try await applyBottleTemplate(
+            recipe.bottleTemplate,
+            to: created.config,
+            prefixURL: created.prefixURL,
+            engine: enginePair.manifest,
+            engineRoot: enginePair.rootURL
+        )
+
+        var stagingToCleanup: URL?
+        defer {
+            if let stagingToCleanup {
+                try? FileManager.default.removeItem(at: stagingToCleanup)
+            }
+        }
+
+        let resolvedSteps: [(url: URL, step: RecipeInstallerStep)]
+        let declaredSteps = recipe.acquisition.resolvedInstallerSteps
+
+        if !externalInstallerURLs.isEmpty {
+            let orderedExternal = GameInstallerService.orderInstallerSequence(
+                externalInstallerURLs,
+                preferredTitle: recipe.title
+            )
+            if !declaredSteps.isEmpty {
+                var matched: [(url: URL, step: RecipeInstallerStep)] = []
+                var remaining = orderedExternal
+                for step in declaredSteps {
+                    if let idx = remaining.firstIndex(where: {
+                        $0.lastPathComponent.lowercased() == step.fileName.lowercased()
+                    }) {
+                        let url = remaining.remove(at: idx)
+                        matched.append((url, step))
+                    }
+                }
+                for leftover in remaining {
+                    matched.append((leftover, RecipeInstallerStep(
+                        fileName: leftover.lastPathComponent,
+                        arguments: recipe.acquisition.installerArguments,
+                        preferInnoextract: recipe.acquisition.preferInnoextract
+                    )))
+                }
+                resolvedSteps = matched
+            } else {
+                resolvedSteps = orderedExternal.map {
+                    ($0, RecipeInstallerStep(
+                        fileName: $0.lastPathComponent,
+                        arguments: recipe.acquisition.installerArguments,
+                        preferInnoextract: recipe.acquisition.preferInnoextract
+                    ))
+                }
+            }
+        } else if inspected.isArchive && inspected.hasBundledPayload {
+            let installerStaging = created.prefixURL
+                .appendingPathComponent("drive_c/windows/temp/notover-recipe-installer", isDirectory: true)
+            stagingToCleanup = installerStaging
+            statusMessage = "[IMPORT] Extracting bundled installer payload..."
+            try recipeService.extractPayload(from: inspected.sourceURL, into: installerStaging)
+
+            if declaredSteps.isEmpty {
+                let single = try findFallbackExecutable(
+                    in: installerStaging,
+                    preferredName: recipe.acquisition.installerFileName
+                )
+                resolvedSteps = [(single, RecipeInstallerStep(
+                    fileName: single.lastPathComponent,
+                    arguments: recipe.acquisition.installerArguments,
+                    preferInnoextract: recipe.acquisition.preferInnoextract
+                ))]
+            } else {
+                var paired: [(url: URL, step: RecipeInstallerStep)] = []
+                for step in declaredSteps {
+                    let url = try findFallbackExecutable(in: installerStaging, preferredName: step.fileName)
+                    paired.append((url, step))
+                }
+                resolvedSteps = paired
+            }
+        } else {
+            throw NotOverError.configurationInvalid(
+                reason: "Please pick the installer .exe or .msi file(s) for '\(recipe.title)'."
+            )
+        }
+
+        let innoextractAvailable = GameInstallerService.findInnoextractExecutable() != nil
+        let allUseInnoextract = innoextractAvailable && !resolvedSteps.isEmpty && resolvedSteps.allSatisfy { pair in
+            pair.step.preferInnoextract ?? recipe.acquisition.preferInnoextract ?? false
+        }
+
+        if allUseInnoextract {
+            return try await extractInnoSetupInstallerSequence(
+                installerURLs: resolvedSteps.map(\.url),
+                target: .existingBottle(bottleId: updatedBottle.bottleId),
+                installFolderName: NotOverRecipeService.sanitizedFolderName(from: recipe.title),
+                preferredTitle: recipe.title
+            )
+        }
+
+        return try await runGameInstallerSequence(
+            installerURLs: resolvedSteps.map(\.url),
+            perStepArguments: resolvedSteps.map { $0.step.arguments ?? recipe.acquisition.installerArguments ?? [] },
+            target: .existingBottle(bottleId: updatedBottle.bottleId),
+            preferredTitle: recipe.title
+        )
     }
 
     private func applyBottleTemplate(

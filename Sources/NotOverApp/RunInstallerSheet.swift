@@ -14,7 +14,8 @@ struct RunInstallerSheet: View {
         case existingBottle = "Use Existing Bottle"
     }
 
-    @State private var installerPath: String = ""
+    @State private var installerURLs: [URL] = []
+    @State private var discoveredSiblingURLs: [URL] = []
     @State private var installerArgumentsText: String = ""
     @State private var bottleChoice: BottleChoice = .newBottle
     @State private var bottleName: String = ""
@@ -85,8 +86,8 @@ struct RunInstallerSheet: View {
     // MARK: - Step 1: Configure & Run Installer
 
     private var installerConfigurationView: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Run a Windows game installer (.exe or .msi) inside an isolated APFS bottle with Z:\\ quarantined. When setup completes, NotOver scans drive_c for newly installed game executables so you can add it to your library.")
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Run one or more Windows installers (.exe or .msi) in sequence inside an isolated APFS bottle with Z:\\ quarantined. Base setups and DLC/expansion installers run in order, then NotOver scans drive_c for the installed game.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -94,22 +95,114 @@ struct RunInstallerSheet: View {
 
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 12) {
                 GridRow {
-                    Text("Installer Path")
+                    Text("Setup Queue")
                         .foregroundStyle(.secondary)
                         .gridColumnAlignment(.trailing)
-                    HStack(spacing: 8) {
-                        TextField("", text: $installerPath, prompt: Text("/path/to/setup.exe or .msi"))
-                            .textFieldStyle(.roundedBorder)
-                            .font(.body.monospaced())
-                            .onChange(of: installerPath) { _, newValue in
-                                refreshInstallerCapabilities(path: newValue)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Button("Select Setup(s)...") {
+                                chooseInstallerFiles(replace: true)
                             }
-                        Button("Browse...") {
-                            chooseInstallerFile()
+                            .disabled(isRunningInstaller)
+                            .help("Choose one or more Windows setup .exe or .msi installers (auto-sequenced base -> DLC -> patch)")
+
+                            Button("+ Add Setup...") {
+                                chooseInstallerFiles(replace: false)
+                            }
+                            .disabled(isRunningInstaller || installerURLs.isEmpty)
+                            .help("Append another setup, DLC, or patch .exe/.msi to run next in the same bottle")
+
+                            if installerURLs.count > 1 {
+                                Button("Auto-Order") {
+                                    installerURLs = GameInstallerService.orderInstallerSequence(installerURLs, preferredTitle: bottleName)
+                                    refreshInstallerCapabilities()
+                                }
+                                .disabled(isRunningInstaller)
+                                .help("Automatically order installers: base setup -> DLC/expansion -> patch")
+                            }
+
+                            if !installerURLs.isEmpty {
+                                Button("Clear") {
+                                    installerURLs = []
+                                    discoveredSiblingURLs = []
+                                    detectedInnoSetup = false
+                                }
+                                .disabled(isRunningInstaller)
+                            }
                         }
-                        .fixedSize()
-                        .disabled(isRunningInstaller)
-                        .help("Choose a Windows setup .exe or .msi installer via Finder")
+
+                        if installerURLs.isEmpty {
+                            Text("No installer selected. Select multiple files at once or add a DLC setup after the base installer.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(Array(installerURLs.enumerated()), id: \.element.path) { index, url in
+                                    HStack(spacing: 8) {
+                                        Text("\(index + 1).")
+                                            .font(.caption.monospaced().bold())
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 22, alignment: .trailing)
+                                        Text(url.lastPathComponent)
+                                            .font(.caption.monospaced())
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                            .help(url.path)
+                                        Spacer()
+                                        if installerURLs.count > 1 {
+                                            Button {
+                                                moveInstaller(from: index, offset: -1)
+                                            } label: {
+                                                Image(systemName: "arrow.up")
+                                            }
+                                            .buttonStyle(.borderless)
+                                            .disabled(index == 0 || isRunningInstaller)
+                                            .help("Move earlier in sequence")
+
+                                            Button {
+                                                moveInstaller(from: index, offset: 1)
+                                            } label: {
+                                                Image(systemName: "arrow.down")
+                                            }
+                                            .buttonStyle(.borderless)
+                                            .disabled(index == installerURLs.count - 1 || isRunningInstaller)
+                                            .help("Move later in sequence")
+                                        }
+                                        Button {
+                                            removeInstaller(at: index)
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .buttonStyle(.borderless)
+                                        .disabled(isRunningInstaller)
+                                        .help("Remove from queue")
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+                                }
+                            }
+                        }
+
+                        if !discoveredSiblingURLs.isEmpty {
+                            HStack(spacing: 8) {
+                                Image(systemName: "sparkles")
+                                    .foregroundStyle(Color.accentColor)
+                                Text("Detected \(discoveredSiblingURLs.count) related setup(s) in folder (e.g. DLC/base)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Include & Auto-Sequence") {
+                                    applyDiscoveredSiblings()
+                                }
+                                .controlSize(.small)
+                                .buttonStyle(.bordered)
+                                .disabled(isRunningInstaller)
+                            }
+                            .padding(8)
+                            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -125,7 +218,7 @@ struct RunInstallerSheet: View {
                                 .fixedSize()
                             Text(
                                 hasInnoextract
-                                    ? "Use 'Extract Directly' for multi-part GOG / Inno packages or if Wine setup crashes."
+                                    ? "Use 'Extract Directly' for multi-part GOG / Inno packages (auto-unpacks base + Space Age / DLC .bin chunks into one folder)."
                                     : "Install 'innoextract' (brew install innoextract) for direct extraction if Wine setup fails."
                             )
                             .font(.caption)
@@ -299,11 +392,11 @@ struct RunInstallerSheet: View {
                     }
                     .disabled(
                         isRunningInstaller
-                            || installerPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || installerURLs.isEmpty
                             || store.engines.isEmpty
                             || (bottleChoice == .existingBottle && selectedExistingBottleId == nil)
                     )
-                    .help("Extract this Inno Setup / GOG installer directly into drive_c/Games using open-source innoextract (bypasses Wine 32-bit setup UI)")
+                    .help("Extract all queued Inno Setup / GOG installers directly into drive_c/Games in order using open-source innoextract")
                 }
 
                 Button("Run Installer") {
@@ -312,11 +405,11 @@ struct RunInstallerSheet: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(
                     isRunningInstaller
-                        || installerPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || installerURLs.isEmpty
                         || store.engines.isEmpty
                         || (bottleChoice == .existingBottle && selectedExistingBottleId == nil)
                 )
-                .help("Provision or load the target bottle, map the installer directory cleanly as I:\\, and launch the Windows installer")
+                .help("Provision or load the target bottle, map installer media cleanly as I:\\, and run queued setups sequentially")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -473,7 +566,8 @@ struct RunInstallerSheet: View {
                     runOutcome = nil
                     bottleChoice = .existingBottle
                     selectedExistingBottleId = outcome.bottle.bottleId
-                    installerPath = ""
+                    installerURLs = []
+                    discoveredSiblingURLs = []
                 }
                 .help("Run another setup, patch, or DLC installer inside this same bottle")
 
@@ -496,25 +590,45 @@ struct RunInstallerSheet: View {
 
     // MARK: - Actions
 
-    private func chooseInstallerFile() {
+    private func chooseInstallerFiles(replace: Bool) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Select Installer"
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Select Setup(s)"
         var types: [UTType] = []
         if let exeType = UTType(filenameExtension: "exe") { types.append(exeType) }
         if let msiType = UTType(filenameExtension: "msi") { types.append(msiType) }
         if !types.isEmpty {
             panel.allowedContentTypes = types
         }
-        if panel.runModal() == .OK, let url = panel.url {
-            installerPath = url.path
-            refreshInstallerCapabilities(path: url.path)
-            if bottleName.isEmpty {
-                bottleName = deriveCleanBottleName(from: url)
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            let combined = replace ? panel.urls : (installerURLs + panel.urls)
+            installerURLs = GameInstallerService.orderInstallerSequence(combined, preferredTitle: bottleName)
+            refreshInstallerCapabilities()
+            if bottleName.isEmpty, let first = installerURLs.first {
+                bottleName = deriveCleanBottleName(from: first)
             }
         }
+    }
+
+    private func applyDiscoveredSiblings() {
+        let merged = installerURLs + discoveredSiblingURLs
+        installerURLs = GameInstallerService.orderInstallerSequence(merged, preferredTitle: bottleName)
+        discoveredSiblingURLs = []
+        refreshInstallerCapabilities()
+    }
+
+    private func moveInstaller(from index: Int, offset: Int) {
+        let dest = index + offset
+        guard installerURLs.indices.contains(index), installerURLs.indices.contains(dest) else { return }
+        installerURLs.swapAt(index, dest)
+    }
+
+    private func removeInstaller(at index: Int) {
+        guard installerURLs.indices.contains(index) else { return }
+        installerURLs.remove(at: index)
+        refreshInstallerCapabilities()
     }
 
     private func chooseInstalledExecutable(startingAt directoryURL: URL) {
@@ -534,15 +648,12 @@ struct RunInstallerSheet: View {
     }
 
     private func startInstallerRun() {
-        let trimmedPath = installerPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedPath.isEmpty else { return }
-
-        let url = URL(fileURLWithPath: trimmedPath)
+        guard let firstURL = installerURLs.first else { return }
         let args = installerArgumentsText
             .split(whereSeparator: { $0.isWhitespace })
             .map(String.init)
         let cleanTitle = bottleName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? deriveCleanBottleName(from: url)
+            ? deriveCleanBottleName(from: firstURL)
             : bottleName.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let target: AppStore.InstallerBottleTarget
@@ -561,17 +672,19 @@ struct RunInstallerSheet: View {
         failedOutcome = nil
         isRunningInstaller = true
 
+        let queuedURLs = installerURLs
+        let perStepArgs = queuedURLs.map { _ in args }
+
         Task {
             defer { isRunningInstaller = false }
             do {
-                let outcome = try await store.runGameInstaller(
-                    installerURL: url,
-                    arguments: args,
+                let outcome = try await store.runGameInstallerSequence(
+                    installerURLs: queuedURLs,
+                    perStepArguments: perStepArgs,
                     target: target,
                     preferredTitle: cleanTitle
                 )
                 if outcome.failedWithoutExecutables {
-                    // Reuse the provisioned bottle if user switches to direct extraction or retries.
                     bottleChoice = .existingBottle
                     selectedExistingBottleId = outcome.bottle.bottleId
                     failedOutcome = outcome
@@ -593,12 +706,9 @@ struct RunInstallerSheet: View {
     }
 
     private func startInnoextractRun() {
-        let trimmedPath = installerPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedPath.isEmpty else { return }
-
-        let url = URL(fileURLWithPath: trimmedPath)
+        guard let firstURL = installerURLs.first else { return }
         let cleanTitle = bottleName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? deriveCleanBottleName(from: url)
+            ? deriveCleanBottleName(from: firstURL)
             : bottleName.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let target: AppStore.InstallerBottleTarget
@@ -617,11 +727,12 @@ struct RunInstallerSheet: View {
         failedOutcome = nil
         isRunningInstaller = true
 
+        let queuedURLs = installerURLs
         Task {
             defer { isRunningInstaller = false }
             do {
-                let outcome = try await store.extractInnoSetupInstaller(
-                    installerURL: url,
+                let outcome = try await store.extractInnoSetupInstallerSequence(
+                    installerURLs: queuedURLs,
                     target: target,
                     installFolderName: cleanTitle,
                     preferredTitle: cleanTitle
@@ -645,15 +756,22 @@ struct RunInstallerSheet: View {
         }
     }
 
-    private func refreshInstallerCapabilities(path: String) {
-        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+    private func refreshInstallerCapabilities() {
+        guard !installerURLs.isEmpty else {
             detectedInnoSetup = false
+            discoveredSiblingURLs = []
             return
         }
         hasInnoextract = (GameInstallerService.findInnoextractExecutable() != nil)
-        detectedInnoSetup = GameInstallerService(paths: store.paths)
-            .isInnoSetupInstaller(installerURL: URL(fileURLWithPath: trimmed))
+        let service = GameInstallerService(paths: store.paths)
+        detectedInnoSetup = installerURLs.allSatisfy { service.isInnoSetupInstaller(installerURL: $0) }
+        let currentSet = Set(installerURLs.map { $0.standardizedFileURL.path })
+        if let seed = installerURLs.first {
+            let siblings = GameInstallerService.discoverSiblingInstallers(for: seed)
+            discoveredSiblingURLs = siblings.filter { !currentSet.contains($0.standardizedFileURL.path) }
+        } else {
+            discoveredSiblingURLs = []
+        }
     }
 
     private func skipToExecutableSelection(bottleId: UUID) {

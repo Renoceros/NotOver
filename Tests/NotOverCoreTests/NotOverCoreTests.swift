@@ -1255,4 +1255,79 @@ struct NotOverCoreTests {
             #expect(bottle.driveMappings?["z:"] == nil)
         }
     }
+
+    @Test("GameInstallerService auto-orders base, DLC, and patch setups and gathers multi-setup .bin companions")
+    func multiSetupAutoOrderingAndPackaging() async throws {
+        try await withTemporaryAppPaths { paths, sandboxURL in
+            let fm = FileManager.default
+            let setupsDir = sandboxURL.appendingPathComponent("Setups", isDirectory: true)
+            try fm.createDirectory(at: setupsDir, withIntermediateDirectories: true)
+
+            let spaceAgeExe = setupsDir.appendingPathComponent("setup_factorio_space_age_2.0.11_(77293).exe")
+            let spaceAgeBin1 = setupsDir.appendingPathComponent("setup_factorio_space_age_2.0.11_(77293)-1.bin")
+            let spaceAgeBin2 = setupsDir.appendingPathComponent("setup_factorio_space_age_2.0.11_(77293)-2.bin")
+            let baseExe = setupsDir.appendingPathComponent("setup_factorio_2.0.11_(77293).exe")
+            let patchExe = setupsDir.appendingPathComponent("setup_factorio_patch_2.0.12_(78000).exe")
+            let unrelatedExe = setupsDir.appendingPathComponent("setup_other_game_1.0.exe")
+
+            for url in [spaceAgeExe, spaceAgeBin1, spaceAgeBin2, baseExe, patchExe, unrelatedExe] {
+                try Data("MZ-dummy".utf8).write(to: url)
+            }
+
+            // Selecting out-of-order setups deterministically sorts Base -> Space Age Expansion -> Patch.
+            let ordered = GameInstallerService.orderInstallerSequence([patchExe, spaceAgeExe, baseExe], preferredTitle: "Factorio - Space Age")
+            #expect(ordered.map(\.lastPathComponent) == [
+                "setup_factorio_2.0.11_(77293).exe",
+                "setup_factorio_space_age_2.0.11_(77293).exe",
+                "setup_factorio_patch_2.0.12_(78000).exe"
+            ])
+
+            // Sibling discovery from Space Age installer finds base + expansion + patch without unrelated games or .bin files.
+            let discovered = GameInstallerService.discoverSiblingInstallers(for: spaceAgeExe)
+            #expect(discovered.map(\.lastPathComponent) == [
+                "setup_factorio_2.0.11_(77293).exe",
+                "setup_factorio_space_age_2.0.11_(77293).exe",
+                "setup_factorio_patch_2.0.12_(78000).exe"
+            ])
+
+            // Companion file collector bundles all setups plus Space Age's -1.bin and -2.bin chunks without duplicates.
+            let companions = NotOverRecipeService.installerCompanionFiles(forMany: [baseExe, spaceAgeExe])
+            #expect(companions.map(\.lastPathComponent) == [
+                "setup_factorio_2.0.11_(77293).exe",
+                "setup_factorio_space_age_2.0.11_(77293).exe",
+                "setup_factorio_space_age_2.0.11_(77293)-1.bin",
+                "setup_factorio_space_age_2.0.11_(77293)-2.bin"
+            ])
+
+            // Multi-step .notover export + inspect round-trip preserves ordered installerSteps and bundled payload entries.
+            let service = NotOverRecipeService(paths: paths)
+            let multiRecipe = NotOverRecipe(
+                title: "Factorio - Space Age",
+                acquisition: RecipeAcquisitionSpec(
+                    kind: .installerRequired,
+                    postInstallExecutableRelativePath: "Games/Factorio - Space Age/bin/x64/factorio.exe",
+                    installerSteps: [
+                        RecipeInstallerStep(fileName: baseExe.lastPathComponent, preferInnoextract: true),
+                        RecipeInstallerStep(fileName: spaceAgeExe.lastPathComponent, preferInnoextract: true)
+                    ]
+                ),
+                bottleTemplate: RecipeBottleTemplate(preferredEngineId: "wine-11.23-arm64ec-fex-r1"),
+                launchConfig: RecipeLaunchConfig(graphicsRoute: GraphicsRoute(backend: .dxmtD3d11, vulkanIcd: .none))
+            )
+            let archiveURL = sandboxURL.appendingPathComponent("factorio-spaceage.notover")
+            try service.exportNotOverArchive(
+                recipe: multiRecipe,
+                iconPNGData: nil,
+                payloadSourceURLs: companions,
+                to: archiveURL
+            )
+
+            let inspected = try service.inspectImportedFile(at: archiveURL)
+            #expect(inspected.hasBundledPayload)
+            #expect(inspected.recipe.acquisition.resolvedInstallerSteps.count == 2)
+            #expect(inspected.payloadEntries.contains("payload/setup_factorio_2.0.11_(77293).exe"))
+            #expect(inspected.payloadEntries.contains("payload/setup_factorio_space_age_2.0.11_(77293)-1.bin"))
+            #expect(inspected.payloadEntries.contains("payload/setup_factorio_space_age_2.0.11_(77293)-2.bin"))
+        }
+    }
 }

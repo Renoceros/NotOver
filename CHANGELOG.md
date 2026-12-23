@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Multi-Setup Installer Sequences & `.notover` Packaging (`0.3.0-m1 (4)`, `#21`):**
+  - Added backward-compatible `installerSteps` to `contracts/notover-recipe.schema.json` and `NotOverRecipe` (`RecipeInstallerStep`) to represent ordered multi-step setup workflows (e.g. Base Game -> Expansion/DLC -> Patch).
+  - Added `GameInstallerService.orderInstallerSequence(_:)` and `discoverSiblingInstallers(for:)` to deterministically order base, DLC/expansion, and patch installers and auto-detect companion setups, plus `NotOverRecipeService.installerCompanionFiles(forMany:)` and APFS `clonefile(2)` + store-level `--zlibCompressionLevel 0` staging for multi-GB `.exe`/`.bin` payloads.
+  - Enabled multi-setup selection, queue reordering, auto-sequencing, and sequential `Wine` or `innoextract` execution in `RunInstallerSheet`, `ExportRecipeSheet`, `ImportRecipeSheet`, and `notover install` / `notover export-recipe`.
 - **Pure ARM64EC Wine + FEX + DXMT Engine Bundle (`PR #17`, `#1`–`#3`, `#4`):**
   - Added `engine-recipes/build-wine-arm64ec.sh`, `engine-recipes/build-fex-arm64ec.sh`, `engine-recipes/build-dxmt-arm64ec.sh`, and `engine-recipes/patches/wine-11.23-highmem-no-4k.patch`.
   - Extended `engine-recipes/assemble-engine-bundle.sh` with `--arch arm64ec|osx64` to produce schema-validated `wine-11.23-arm64ec-fex-r1` (`arm64` Wine `11.23` + `FEX-darwin` `xtajit64.dll` + native `arm64` `DXMT v0.81` `winemetal.so` + `KosmicKrisp` Vulkan 1.4).
