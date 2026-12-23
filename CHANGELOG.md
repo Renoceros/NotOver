@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **macOS `.app` Shortcut Export (`AppTrampolineExporter`, `NotOverApp`):**
+  - Defaulted `.app` shortcut destination to `/Applications/Games` when writable (falling back to `~/Applications/NotOver Games`) and added an `NSSavePanel` destination picker when choosing **Export .app Shortcut...**.
+  - Embedded `Contents/Resources/AppIcon.icns` (`CFBundleIconFile`) from the game's resolved icon (`sips` + `iconutil`, falling back to `NotOver`'s icon), detached `notover run` via `nohup` with missing-CLI alert guard, normalized `CFBundleIdentifier`, and refreshed LaunchServices (`lsregister -f`).
+  - Displayed export completion banner with **Reveal in Finder** in both Standard and Advanced Mode.
+
 ### Added
 - **Multi-Setup Installer Sequences & `.notover` Packaging (`0.3.0-m1 (4)`, `#21`):**
   - Added backward-compatible `installerSteps` to `contracts/notover-recipe.schema.json` and `NotOverRecipe` (`RecipeInstallerStep`) to represent ordered multi-step setup workflows (e.g. Base Game -> Expansion/DLC -> Patch).

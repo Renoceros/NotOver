@@ -429,11 +429,16 @@ struct NotOverCLIEntry {
         let selfExe = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
         let destDir = flagValue("--out", in: args).map { URL(fileURLWithPath: $0).standardizedFileURL }
             ?? AppTrampolineExporter.defaultExportDirectoryURL()
+        let fallbackIcon = selfExe
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Resources/AppIcon.icns")
 
         let exportedURL = try AppTrampolineExporter().exportTrampoline(
             for: matched,
             notoverCLIURL: selfExe,
-            destinationDirectoryURL: destDir
+            destinationDirectoryURL: destDir,
+            fallbackIconICNSURL: FileManager.default.fileExists(atPath: fallbackIcon.path) ? fallbackIcon : nil
         )
         print("[EXPORTED] \(exportedURL.path)")
     }

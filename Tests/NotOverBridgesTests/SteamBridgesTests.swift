@@ -78,7 +78,7 @@ struct SteamBridgesTests {
         #expect(fm.fileExists(atPath: compatDir.appendingPathComponent("toolmanifest.vdf").path))
     }
 
-    @Test("AppTrampolineExporter creates valid executable .app bundle with Info.plist")
+    @Test("AppTrampolineExporter creates valid executable .app bundle with Info.plist, icon, and detached launch")
     func exportAppTrampolineBundle() throws {
         let fm = FileManager.default
         let tempOut = fm.temporaryDirectory.appendingPathComponent("notover-trampoline-\(UUID().uuidString)")
@@ -100,20 +100,45 @@ struct SteamBridgesTests {
             graphicsRoute: GraphicsRoute(backend: .dxmtD3d11, vulkanIcd: .none)
         )
 
+        // Minimal 1x1 RGBA PNG payload for icon conversion verification.
+        let oneByOnePNG = Data([
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+            0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41,
+            0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+            0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99,
+            0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+            0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82
+        ])
+
         let bundleURL = try AppTrampolineExporter().exportTrampoline(
             for: game,
             notoverCLIURL: URL(fileURLWithPath: "/usr/local/bin/notover"),
-            destinationDirectoryURL: tempOut
+            destinationDirectoryURL: tempOut,
+            bundleFileName: "Factorio - Space Age.app",
+            iconPNGData: oneByOnePNG
         )
+
+        #expect(bundleURL.lastPathComponent == "Factorio - Space Age.app")
 
         let plistURL = bundleURL.appendingPathComponent("Contents/Info.plist")
         let launchURL = bundleURL.appendingPathComponent("Contents/MacOS/launch")
+        let iconURL = bundleURL.appendingPathComponent("Contents/Resources/AppIcon.icns")
         #expect(fm.fileExists(atPath: plistURL.path))
         #expect(fm.isExecutableFile(atPath: launchURL.path))
+        #expect(fm.fileExists(atPath: iconURL.path))
 
         let launchText = try String(contentsOf: launchURL, encoding: .utf8)
         #expect(launchText.contains(game.gameId.uuidString))
         #expect(launchText.contains("'/usr/local/bin/notover' run"))
+        #expect(launchText.contains("/usr/bin/nohup"))
+
+        let plistText = try String(contentsOf: plistURL, encoding: .utf8)
+        #expect(plistText.contains("<key>CFBundleIconFile</key>"))
+        #expect(plistText.contains("<string>AppIcon</string>"))
+        #expect(plistText.contains("dev.notover.game.factorio-space-age"))
     }
 
     @Test("SteamShimBridge serves session and ping responses over AF_UNIX IPC")
