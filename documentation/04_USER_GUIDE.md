@@ -55,7 +55,13 @@
 3. Click **Export .notover File...** and save the archive (`> 4 GiB` multi-part `.bin` payloads are supported).
 4. On the receiving Mac, click **Import .notover**, select the archive, and click **Import & Setup**.
 
-### Procedure 3.4: Enable Advanced Mode and Run `test.exe` Diagnostics
+### Procedure 3.4: Export a Standalone `.app` Shortcut
+1. Open the game card menu (`...`) and select **Export .app Shortcut...**.
+2. Choose `/Applications/Games` (default when writable) or `~/Applications/NotOver Games` and confirm **Export**.
+3. Wait for `NotOver` to generate `<Game>.app` with `AppIcon.icns` and reveal it in Finder.
+4. Double-click `<Game>.app` from Finder, Spotlight, or **Games** to launch the title directly.
+
+### Procedure 3.5: Enable Advanced Mode and Run `test.exe` Diagnostics
 1. Press `Cmd+,` or open **NotOver -> Settings...**.
 2. Toggle **Advanced Mode** on.
 3. Select **Console & Tools** in the top tab bar.

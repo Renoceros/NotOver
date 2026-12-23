@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 import NotOverBridges
 import NotOverCore
 import NotOverModels
@@ -63,6 +65,7 @@ public final class AppStore {
     public var isConsoleExpanded: Bool = true
     public var isBusy: Bool = false
     public var statusMessage: String?
+    public var lastExportedAppURL: URL?
     public var errorMessage: String?
 
     public init(paths: AppPaths = AppPaths()) {
@@ -951,10 +954,61 @@ public final class AppStore {
     }
 
     public func exportAppShortcut(for game: GameProfile) {
+        let cliURL = resolveNotoverCLIURL()
+        guard FileManager.default.isExecutableFile(atPath: cliURL.path) else {
+            errorMessage = "Could not locate the bundled 'notover' CLI binary next to NotOver.app."
+            return
+        }
+
+        let fm = FileManager.default
+        let lastDirKey = "notover.lastAppExportDirectory"
+        var initialDir: URL
+        if let savedPath = UserDefaults.standard.string(forKey: lastDirKey),
+           fm.fileExists(atPath: savedPath),
+           fm.isWritableFile(atPath: savedPath) {
+            initialDir = URL(fileURLWithPath: savedPath, isDirectory: true)
+        } else {
+            let preferred = AppTrampolineExporter.defaultExportDirectoryURL()
+            if (try? fm.createDirectory(at: preferred, withIntermediateDirectories: true)) != nil,
+               fm.isWritableFile(atPath: preferred.path) {
+                initialDir = preferred
+            } else {
+                let fallback = AppTrampolineExporter.fallbackUserExportDirectoryURL()
+                try? fm.createDirectory(at: fallback, withIntermediateDirectories: true)
+                initialDir = fallback
+            }
+        }
+
+        let panel = NSSavePanel()
+        panel.title = "Export Game Launcher (.app)"
+        panel.message = "Choose where to save the macOS application shortcut for \(game.title)."
+        panel.prompt = "Export"
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.directoryURL = initialDir
+        panel.nameFieldStringValue = "\(AppTrampolineExporter.sanitizeAppBundleName(game.title)).app"
+
+        guard panel.runModal() == .OK, let targetURL = panel.url else {
+            return
+        }
+
         do {
-            let cliURL = resolveNotoverCLIURL()
-            let exportedURL = try AppTrampolineExporter().exportTrampoline(for: game, notoverCLIURL: cliURL)
-            statusMessage = "[EXPORTED] \(exportedURL.path)"
+            let destDir = targetURL.deletingLastPathComponent()
+            UserDefaults.standard.set(destDir.path, forKey: lastDirKey)
+
+            let exportedURL = try AppTrampolineExporter().exportTrampoline(
+                for: game,
+                notoverCLIURL: cliURL,
+                destinationDirectoryURL: destDir,
+                bundleFileName: targetURL.lastPathComponent,
+                iconPNGData: GameIconCache.shared.pngData(for: game),
+                fallbackIconICNSURL: Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
+            )
+            errorMessage = nil
+            lastExportedAppURL = exportedURL
+            statusMessage = "[EXPORTED] \(exportedURL.lastPathComponent) -> \(destDir.path)"
+            NSWorkspace.shared.activateFileViewerSelecting([exportedURL])
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1538,13 +1592,22 @@ public final class AppStore {
     }
 
     private func resolveNotoverCLIURL() -> URL {
+        let fm = FileManager.default
         let bundledCli = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/notover")
-        if FileManager.default.isExecutableFile(atPath: bundledCli.path) {
+        if fm.isExecutableFile(atPath: bundledCli.path) {
             return bundledCli
         }
-        return URL(fileURLWithPath: CommandLine.arguments[0])
+        let siblingCli = URL(fileURLWithPath: CommandLine.arguments[0])
             .deletingLastPathComponent()
             .appendingPathComponent("notover")
+        if fm.isExecutableFile(atPath: siblingCli.path) {
+            return siblingCli
+        }
+        let applicationsCli = URL(fileURLWithPath: "/Applications/NotOver.app/Contents/MacOS/notover")
+        if fm.isExecutableFile(atPath: applicationsCli.path) {
+            return applicationsCli
+        }
+        return bundledCli
     }
 
     private func appendConsoleEntry(_ entry: LogEntry) {

@@ -270,7 +270,7 @@ private struct GameGridCard: View {
                             Button {
                                 onExportApp()
                             } label: {
-                                Label("Export .app Shortcut", systemImage: "arrow.up.forward.app")
+                                Label("Export .app Shortcut...", systemImage: "arrow.up.forward.app")
                             }
                             if advancedMode {
                                 Button(role: .destructive) {
@@ -402,7 +402,7 @@ private struct GameGridCard: View {
             Button("Share / Export .notover...") {
                 onExportRecipe()
             }
-            Button("Export .app Shortcut") {
+            Button("Export .app Shortcut...") {
                 onExportApp()
             }
             if advancedMode {

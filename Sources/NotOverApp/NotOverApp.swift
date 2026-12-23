@@ -226,6 +226,31 @@ struct StatusBannerStrip: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(Color.red.opacity(0.12))
+        } else if let exportedURL = store.lastExportedAppURL {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text("Exported \(exportedURL.lastPathComponent) to \(exportedURL.deletingLastPathComponent().path)")
+                    .font(.caption)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Reveal in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([exportedURL])
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize()
+                Button("Dismiss") {
+                    store.lastExportedAppURL = nil
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .fixedSize()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(Color.green.opacity(0.10))
         } else if advancedMode, let status = store.statusMessage, store.isBusy || !store.runningGameIds.isEmpty {
             HStack(spacing: 10) {
                 if store.isBusy {

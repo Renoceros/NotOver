@@ -188,7 +188,7 @@ struct GameInspectorView: View {
                     Button {
                         store.exportAppShortcut(for: game)
                     } label: {
-                        Label("Export .app Shortcut", systemImage: "arrow.up.forward.app")
+                        Label("Export .app Shortcut...", systemImage: "arrow.up.forward.app")
                     }
                 } label: {
                     Label("Share", systemImage: "square.and.arrow.up")
