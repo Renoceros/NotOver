@@ -5,7 +5,7 @@ export COPYFILE_DISABLE=1
 # Builds signed distributable NotOver bundles in dist/:
 #   1. dist/NotOver-<version>.dmg (Developer ID Application signed, self-contained with engine)
 #   2. dist/NotOver-<version>.pkg (macOS installer installing signed NotOver.app + engine)
-#   3. dist/wine-11.21-osx64-r1.tar.gz + dist/engine-catalog.json (GitHub Releases engine feed)
+#   3. dist/<engineId>.tar.gz + dist/engine-catalog.json (GitHub Releases engine feed)
 #   4. dist/hyp.notover (optional HoYoPlay recipe+installer bundle when present locally)
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -15,8 +15,9 @@ if [[ -z "${DEVELOPER_DIR:-}" && -d "/Applications/Xcode.app/Contents/Developer"
   export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 fi
 
-APP_VERSION="${1:-0.1.0}"
-ENGINE_ID="${NOTOVER_ENGINE_ID:-wine-11.21-osx64-r1}"
+APP_VERSION="${1:-0.3.0-m1}"
+APP_BUILD="${2:-4}"
+ENGINE_ID="${NOTOVER_ENGINE_ID:-wine-11.23-arm64ec-fex-r1}"
 ENGINE_SRC="${HOME}/Library/Application Support/NotOver/Engines/${ENGINE_ID}"
 DIST_DIR="${REPO_ROOT}/dist"
 STAGE_DIR="${DIST_DIR}/staging"
@@ -43,8 +44,8 @@ fi
 rm -rf "$DIST_DIR"
 mkdir -p "$DIST_DIR" "$STAGE_DIR"
 
-echo "[1/5] Building release NotOver.app..."
-NOTOVER_SIGN_IDENTITY="$APP_SIGN_IDENTITY" "$REPO_ROOT/scripts/bundle-app.sh" "$APP_VERSION"
+echo "[1/5] Building release NotOver.app (${APP_VERSION} (${APP_BUILD}))..."
+NOTOVER_SIGN_IDENTITY="$APP_SIGN_IDENTITY" "$REPO_ROOT/scripts/bundle-app.sh" "$APP_VERSION" "$APP_BUILD"
 
 echo "[2/5] Packaging portable FOSS engine archive (${ENGINE_ID})..."
 ENGINE_WORK="${STAGE_DIR}/engine-work"
@@ -79,7 +80,7 @@ catalog = {
             "downloadURL": f"https://github.com/Renoceros/NotOver/releases/download/v{version}/{m['engineId']}.tar.gz",
             "sha256": sha256,
             "sizeBytes": int(size_bytes),
-            "releaseNotes": "Wine 11.21 + DXMT 0.80 (with Chromium/CEF WS_CHILD patch) + FEX-darwin 0.1.1 + DXVK 3.2 + KosmicKrisp"
+            "releaseNotes": f"{m['displayName']} ({m['translationProfile']}, Wine {m['components']['wine']['version']}, DXMT {m['components']['graphicsTranslators']['dxmt']['version']})"
         }
     ]
 }
@@ -104,12 +105,16 @@ if [[ "$APP_SIGN_IDENTITY" == "-" ]]; then
     --entitlements "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist" \
     "$DIST_APP"
 else
-  codesign --force --sign "$APP_SIGN_IDENTITY" --options runtime --timestamp \
-    --entitlements "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist" \
-    "$DIST_APP/Contents/MacOS/notover"
-  codesign --force --sign "$APP_SIGN_IDENTITY" --options runtime --timestamp \
-    --entitlements "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist" \
-    "$DIST_APP"
+  for target in "$DIST_APP/Contents/MacOS/notover" "$DIST_APP"; do
+    if ! codesign --force --sign "$APP_SIGN_IDENTITY" --options runtime --timestamp \
+        --entitlements "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist" \
+        "$target" 2>/dev/null; then
+      echo "[WARN] Apple TSA timestamp unavailable for $(basename "$target"); signing with --timestamp=none."
+      codesign --force --sign "$APP_SIGN_IDENTITY" --options runtime --timestamp=none \
+        --entitlements "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist" \
+        "$target"
+    fi
+  done
   codesign --verify --deep --strict "$DIST_APP"
 fi
 
@@ -119,22 +124,21 @@ cp -R "$DIST_APP" "$DMG_STAGE/NotOver.app"
 ln -s /Applications "$DMG_STAGE/Applications"
 
 cat > "$DMG_STAGE/README-TESTER.txt" <<EOF
-NotOver ${APP_VERSION} Tester Quickstart
-=========================================
+NotOver ${APP_VERSION} (${APP_BUILD}) Tester Quickstart
+===================================================
 
 Requirements:
-- Apple Silicon Mac on macOS 26.0+
-- Rosetta 2 installed (if prompted by macOS on first Wine launch, click Install,
-  or run: softwareupdate --install-rosetta --agree-to-license)
+- Apple Silicon Mac (M1-M5) on macOS 26.0+ (APFS volume)
+- Bundled Engine (${ENGINE_ID}) requires zero Linux VMs
 
-Install & Run HoYoPlay:
+Install & Run:
 1. Drag NotOver.app into Applications.
 2. Open NotOver from Applications. On first launch, macOS may ask to confirm opening
    an app not yet notarized by Apple (System Settings -> Privacy & Security -> Open Anyway).
 3. On first launch, NotOver automatically extracts its bundled Wine engine
    (${ENGINE_ID}) into ~/Library/Application Support/NotOver/Engines/.
-4. Double-click hyp.notover (or click Import in NotOver and pick hyp.notover).
-5. Click "Import & Setup" to install HoYoPlay with preconfigured DXMT + Retina 2x settings.
+4. Add a Windows .exe, queue multi-setup installers (Base + DLC), or import a .notover bundle.
+5. Open Settings (Cmd+,) -> Advanced Mode if you need Bottle, Engine, DXMT, or test.exe diagnostics.
 EOF
 
 hdiutil create \
@@ -145,7 +149,9 @@ hdiutil create \
   "$DMG_PATH" >/dev/null
 
 if [[ "$APP_SIGN_IDENTITY" != "-" ]]; then
-  codesign --force --sign "$APP_SIGN_IDENTITY" --timestamp "$DMG_PATH"
+  if ! codesign --force --sign "$APP_SIGN_IDENTITY" --timestamp "$DMG_PATH" 2>/dev/null; then
+    codesign --force --sign "$APP_SIGN_IDENTITY" --timestamp=none "$DMG_PATH"
+  fi
   codesign --verify --verbose=2 "$DMG_PATH" 2>&1 || true
 fi
 
