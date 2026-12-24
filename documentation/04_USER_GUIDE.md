@@ -1,7 +1,7 @@
 # User Documentation Specification — NotOver
 
 - **Document Status:** `[ACTIVE]`
-- **Target Application:** `NotOver.app` and `notover` CLI on Apple Silicon (`arm64`, macOS 27.0+)
+- **Target Application:** `NotOver.app` and `notover` CLI on Apple Silicon (`arm64`, macOS 26.0+)
 
 ---
 
@@ -22,7 +22,7 @@
 
 ## 2. System Requirements & Installation
 
-- **Hardware:** Apple Silicon Mac (`M1` through `M5`) running macOS 27.0 or newer on APFS storage.
+- **Hardware:** Apple Silicon Mac (`M1` through `M5`) running macOS 26.0 or newer on APFS storage.
 - **Engine Bundle:** One assembled Engine Bundle installed under `~/Library/Application Support/NotOver/Engines/` (`wine-11.23-arm64ec-fex-r1` primary `arm64ec-fex` or `wine-11.21-osx64-r1` diagnostic fallback).
 
 ### Procedure 2.1: Install and Verify NotOver

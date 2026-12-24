@@ -64,6 +64,16 @@ elif [[ -d "/Applications/Xcode.app/Contents/Developer" ]]; then
   export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 fi
 
+TARGET_OS_MIN="${NOTOVER_MACOS_DEPLOYMENT_TARGET:-26.0}"
+export MACOSX_DEPLOYMENT_TARGET="$TARGET_OS_MIN"
+if [[ -z "${SDKROOT:-}" && "$TARGET_OS_MIN" == 26.* && -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" ]]; then
+  export SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
+fi
+SDK_FLAGS=""
+if [[ -n "${SDKROOT:-}" ]]; then
+  SDK_FLAGS="-isysroot $SDKROOT"
+fi
+
 if [[ ! -x "$MINGW_CLANG" ]]; then
   echo "[FAIL] Missing llvm-mingw compiler at $MINGW_CLANG (run bootstrap-toolchains.sh)" >&2
   exit 1
@@ -136,12 +146,17 @@ PKG_PATHS=(
 )
 PKG_CONFIG_PATH_VAL="$(IFS=:; echo "${PKG_PATHS[*]}")"
 
-if [[ ! -f Makefile || "$RECONFIGURE" -eq 1 || "$WINE_SRC/configure" -nt config.status ]]; then
-  echo "[STEP 3] Configuring Wine ($MODE) for arm64ec,aarch64,i386..."
+if [[ ! -f Makefile || "$RECONFIGURE" -eq 1 || "$WINE_SRC/configure" -nt config.status ]] || grep -q '^#define HAVE_PIPE2 1' include/config.h 2>/dev/null; then
+  echo "[STEP 3] Configuring Wine ($MODE) for arm64ec,aarch64,i386 (macOS $TARGET_OS_MIN+)..."
+  rm -f config.cache
   PKG_CONFIG_PATH="$PKG_CONFIG_PATH_VAL" \
-  CPPFLAGS="-I$BREW_PREFIX/include -DTARGET_OS_BRIDGE=0 $DEFS" \
-  LDFLAGS="-L$BREW_PREFIX/lib -Wl,-headerpad_max_install_names" \
+  CFLAGS="-g -O2 -mmacosx-version-min=$TARGET_OS_MIN $SDK_FLAGS" \
+  CXXFLAGS="-g -O2 -mmacosx-version-min=$TARGET_OS_MIN $SDK_FLAGS" \
+  OBJCFLAGS="-g -O2 -mmacosx-version-min=$TARGET_OS_MIN $SDK_FLAGS" \
+  CPPFLAGS="-I$BREW_PREFIX/include -DTARGET_OS_BRIDGE=0 -mmacosx-version-min=$TARGET_OS_MIN $SDK_FLAGS $DEFS" \
+  LDFLAGS="-L$BREW_PREFIX/lib -Wl,-headerpad_max_install_names -mmacosx-version-min=$TARGET_OS_MIN $SDK_FLAGS" \
   CROSSCFLAGS="-g -O2 $DEFS" \
+  ac_cv_func_pipe2=no \
   "$WINE_SRC/configure" \
     CC=/usr/bin/clang \
     CXX=/usr/bin/clang++ \
@@ -302,6 +317,39 @@ while targets:
         check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
 print(f"  [PASS] Relocated {len(copied)} runtime dylib(s) into {lib_dir}")
+
+# Normalize Homebrew-copied dylibs whose LC_BUILD_VERSION minos exceeds TARGET_OS_MIN (e.g. 27.0/27.2 -> 26.0)
+target_min = os.environ.get("MACOSX_DEPLOYMENT_TARGET", "26.0")
+def ver_tuple(v):
+    parts = [int(x) for x in v.split(".") if x.isdigit()]
+    return tuple((parts + [0, 0])[:3])
+
+rewritten = 0
+for dylib_path in sorted(lib_dir.glob("*.dylib")):
+    if dylib_path.is_symlink():
+        continue
+    try:
+        ot = subprocess.check_output(["otool", "-l", str(dylib_path)], stderr=subprocess.DEVNULL, text=True)
+    except Exception:
+        continue
+    minos_vals = []
+    for line in ot.splitlines():
+        s = line.strip()
+        if s.startswith("minos "):
+            minos_vals.append(s.split()[1])
+    if any(ver_tuple(v) > ver_tuple(target_min) for v in minos_vals):
+        tmp_out = dylib_path.with_suffix(".vtool.tmp")
+        res = subprocess.run(
+            ["xcrun", "vtool", "-set-build-version", "macos", target_min, "26.5", "-replace", "-output", str(tmp_out), str(dylib_path)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        if res.returncode == 0 and tmp_out.exists():
+            os.replace(tmp_out, dylib_path)
+            rewritten += 1
+        elif tmp_out.exists():
+            tmp_out.unlink()
+if rewritten:
+    print(f"  [PASS] Normalized LC_BUILD_VERSION minos <= {target_min} on {rewritten} bundled dylib(s)")
 PY
 
 LOADER_APP="$UNIX_LIB_DIR/wine.app"

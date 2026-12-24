@@ -30,14 +30,22 @@ VENV_DIR="$TOOLCHAINS_DIR/.venv-mesa"
 SRC_DIR="$TOOLCHAINS_DIR/kosmickrisp-dxvk"
 BUILD_ROOT="$TOOLCHAINS_DIR/kosmickrisp-build"
 
+TARGET_OS_MIN="${NOTOVER_MACOS_DEPLOYMENT_TARGET:-26.0}"
+export MACOSX_DEPLOYMENT_TARGET="$TARGET_OS_MIN"
+if [[ -z "${SDKROOT:-}" && "$TARGET_OS_MIN" == 26.* && -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" ]]; then
+  export SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
+fi
+
 echo "========================================================================"
 echo "  NotOver Mesa KosmicKrisp Builder (DXVK + 16KB Page Enablement)"
 echo "  Source Tree: $SRC_DIR ($KK_COMMIT)"
 echo "  Output Dir:  $OUT_DIR"
+echo "  macOS Min:   $TARGET_OS_MIN"
 echo "========================================================================"
 
-if [[ -f "$OUT_DIR/.notover-commit-pin" && "$(cat "$OUT_DIR/.notover-commit-pin")" == "$KK_COMMIT" && -f "$OUT_DIR/libvulkan_kosmickrisp.dylib" ]]; then
-  echo "[SKIP] Universal KosmicKrisp dylib already built for commit $KK_COMMIT."
+PIN_STAMP="${KK_COMMIT}-macos-${TARGET_OS_MIN}"
+if [[ -f "$OUT_DIR/.notover-commit-pin" && "$(cat "$OUT_DIR/.notover-commit-pin")" == "$PIN_STAMP" && -f "$OUT_DIR/libvulkan_kosmickrisp.dylib" ]]; then
+  echo "[SKIP] Universal KosmicKrisp dylib already built for commit $KK_COMMIT (macOS $TARGET_OS_MIN+)."
   echo "       Archs: $(lipo -archs "$OUT_DIR/libvulkan_kosmickrisp.dylib")"
   exit 0
 fi
@@ -65,12 +73,24 @@ fi
 echo "  [PASS] Source verified at $KK_COMMIT"
 
 NCPU="$(sysctl -n hw.ncpu)"
+MIN_FLAG="-mmacosx-version-min=${TARGET_OS_MIN}"
+MESON_MACOS_ARGS=(
+  "-Dc_args=$MIN_FLAG"
+  "-Dcpp_args=$MIN_FLAG"
+  "-Dc_link_args=$MIN_FLAG"
+  "-Dcpp_link_args=$MIN_FLAG"
+)
 
-echo "[STEP 3] Compiling arm64 slice & host CLC tools (-j$NCPU)..."
+if [[ -f "$OUT_DIR/.notover-commit-pin" && "$(cat "$OUT_DIR/.notover-commit-pin")" != "$PIN_STAMP" ]]; then
+  rm -rf "$BUILD_ROOT/arm64" "$BUILD_ROOT/x86_64"
+fi
+
+echo "[STEP 3] Compiling arm64 slice & host CLC tools (-j$NCPU, macOS $TARGET_OS_MIN+)..."
 if [[ ! -f "$BUILD_ROOT/arm64/build.ninja" ]]; then
   LLVM_CONFIG="/opt/homebrew/opt/llvm/bin/llvm-config" \
   meson setup "$BUILD_ROOT/arm64" "$SRC_DIR" \
     --buildtype=release \
+    "${MESON_MACOS_ARGS[@]}" \
     -Dinstall-mesa-clc=true \
     -Dinstall-precomp-compiler=true \
     -Dplatforms=macos \
@@ -85,13 +105,14 @@ ninja -C "$BUILD_ROOT/arm64" -j"$NCPU" \
   src/kosmickrisp/clc/kk_clc \
   src/kosmickrisp/vulkan/libvulkan_kosmickrisp.dylib
 
-echo "[STEP 4] Compiling x86_64 slice using native arm64 CLC tools (-j$NCPU)..."
+echo "[STEP 4] Compiling x86_64 slice using native arm64 CLC tools (-j$NCPU, macOS $TARGET_OS_MIN+)..."
 HOST_CLC_PATH="$BUILD_ROOT/arm64/src/compiler/clc:$BUILD_ROOT/arm64/src/compiler/spirv:$BUILD_ROOT/arm64/src/kosmickrisp/clc"
 if [[ ! -f "$BUILD_ROOT/x86_64/build.ninja" ]]; then
   PATH="$HOST_CLC_PATH:$PATH" \
   meson setup "$BUILD_ROOT/x86_64" "$SRC_DIR" \
     --cross-file "$SRC_DIR/x86_64-macos-cross.txt" \
     --buildtype=release \
+    "${MESON_MACOS_ARGS[@]}" \
     --prefer-static \
     -Dmesa-clc=system \
     -Dprecomp-compiler=system \
@@ -125,7 +146,7 @@ cat > "$OUT_DIR/kosmickrisp_mesa_icd.json" <<'JSON'
 }
 JSON
 
-echo "$KK_COMMIT" > "$OUT_DIR/.notover-commit-pin"
+echo "$PIN_STAMP" > "$OUT_DIR/.notover-commit-pin"
 
 echo "========================================================================"
 echo "  [PASS] Built universal KosmicKrisp driver: $OUT_DIR/libvulkan_kosmickrisp.dylib"

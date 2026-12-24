@@ -72,10 +72,21 @@ for target in wow64 arm64ec; do
   cmake --install "$SRC_CACHE/fex-build-$target" --prefix "$FEX_OUT"
 done
 
+TARGET_OS_MIN="${NOTOVER_MACOS_DEPLOYMENT_TARGET:-26.0}"
+export MACOSX_DEPLOYMENT_TARGET="$TARGET_OS_MIN"
+CMAKE_OSX_ARGS=("-DCMAKE_OSX_DEPLOYMENT_TARGET=$TARGET_OS_MIN")
+if [[ -z "${SDKROOT:-}" && "$TARGET_OS_MIN" == 26.* && -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" ]]; then
+  export SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
+fi
+if [[ -n "${SDKROOT:-}" ]]; then
+  CMAKE_OSX_ARGS+=("-DCMAKE_OSX_SYSROOT=$SDKROOT")
+fi
+
 cmake -S "$FEX_SRC/Source/Windows/UnixLib" -B "$SRC_CACHE/fex-build-unix" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER=/usr/bin/clang \
   -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
+  "${CMAKE_OSX_ARGS[@]}" \
   -DCMAKE_INSTALL_PREFIX="$FEX_OUT" \
   -DCMAKE_INSTALL_LIBDIR=lib/wine/aarch64-unix
 cmake --build "$SRC_CACHE/fex-build-unix" -j"$JOBS"

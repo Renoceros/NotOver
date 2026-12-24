@@ -37,7 +37,7 @@ public struct HostPlatformSpec: Codable, Sendable, Equatable {
 
     public init(
         os: String = "macos",
-        minOsVersion: String = "27.0",
+        minOsVersion: String = "26.0",
         arch: String = "arm64",
         pageSizeBytes: Int = 16384
     ) {

@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Fixed
+- **macOS 26.0 Engine Bundle ABI Compatibility (`engine-recipes/`, `wine-11.23-arm64ec-fex-r1`):**
+  - Pinned `MACOSX_DEPLOYMENT_TARGET=26.0` (`MacOSX26.5.sdk`), `ac_cv_func_pipe2=no`, `vtool` Homebrew dylib `LC_BUILD_VERSION` normalization, and an assembly compatibility gate across `build-wine-arm64ec.sh`, `build-fex-arm64ec.sh`, `build-kosmickrisp.sh`, and `assemble-engine-bundle.sh` so `ntdll.so` and all engine Mach-Os run on macOS 26.0+ without linking macOS 27-only `_pipe2`.
 - **macOS `.app` Shortcut Export (`AppTrampolineExporter`, `NotOverApp`):**
   - Defaulted `.app` shortcut destination to `/Applications/Games` when writable (falling back to `~/Applications/NotOver Games`) and added an `NSSavePanel` destination picker when choosing **Export .app Shortcut...**.
   - Embedded `Contents/Resources/AppIcon.icns` (`CFBundleIconFile`) from the game's resolved icon (`sips` + `iconutil`, falling back to `NotOver`'s icon), detached `notover run` via `nohup` with missing-CLI alert guard, normalized `CFBundleIdentifier`, and refreshed LaunchServices (`lsregister -f`).
