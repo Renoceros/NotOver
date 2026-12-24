@@ -446,6 +446,51 @@ if users_dir.exists():
 print(f"  [PASS] Sanitized {replaced} host-escaping user profile symlink(s) in template-prefix.")
 PY
 
+if [[ "$ENGINE_ARCH" == "arm64ec" ]]; then
+  TARGET_OS_MIN="${NOTOVER_MACOS_DEPLOYMENT_TARGET:-26.0}"
+  python3 - "$FINAL_BUNDLE_DIR" "$TARGET_OS_MIN" <<'PY'
+import os, pathlib, subprocess, sys
+
+bundle = pathlib.Path(sys.argv[1]).resolve()
+target_min = sys.argv[2]
+
+def ver_tuple(v):
+    parts = [int(x) for x in v.split(".") if x.isdigit()]
+    return tuple((parts + [0, 0])[:3])
+
+bad_minos = []
+bad_syms = []
+for root, _, files in os.walk(bundle):
+    if "template-prefix" in root or "GStreamer.framework" in root:
+        continue
+    for fn in sorted(files):
+        p = pathlib.Path(root) / fn
+        if p.is_symlink() or p.suffix in (".dll", ".exe", ".a", ".def", ".h", ".pc", ".json"):
+            continue
+        ftype = subprocess.run(["file", "-b", str(p)], capture_output=True, text=True).stdout
+        if "Mach-O" not in ftype:
+            continue
+        rel = p.relative_to(bundle).as_posix()
+        ot = subprocess.run(["otool", "-l", str(p)], capture_output=True, text=True).stdout
+        for line in ot.splitlines():
+            s = line.strip()
+            if s.startswith("minos "):
+                v = s.split()[1]
+                if ver_tuple(v) > ver_tuple(target_min):
+                    bad_minos.append(f"{rel}: minos {v} > {target_min}")
+        nm = subprocess.run(["nm", "-u", str(p)], capture_output=True, text=True).stdout
+        for line in nm.splitlines():
+            if line.strip().endswith("_pipe2"):
+                bad_syms.append(f"{rel}: imports _pipe2")
+
+if bad_minos or bad_syms:
+    for msg in bad_minos + bad_syms:
+        print(f"[FAIL] Compatibility gate: {msg}", file=sys.stderr)
+    sys.exit(1)
+print(f"  [PASS] Verified all Mach-O binaries target macOS <= {target_min} without _pipe2.")
+PY
+fi
+
 echo "[STEP 10] Computing bundle content SHA-256 and emitting manifest.json..."
 RECIPE_COMMIT="$(git -C "$WORKTREE_ROOT" rev-parse HEAD)"
 BUILD_DATE_UTC="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
@@ -486,6 +531,7 @@ PY
 python3 - "$FINAL_BUNDLE_DIR/manifest.json" "$MANIFEST_SCHEMA" \
   "$ENGINE_ID" "$BUILD_DATE_UTC" "$TRANSLATION_PROFILE" "$RECIPE_COMMIT" "$BUNDLE_SHA256" "$UNIX_LIB_REL" "$ENGINE_ARCH" <<'PY'
 import json
+import os
 import pathlib
 import re
 import sys
@@ -567,7 +613,7 @@ manifest = {
     "buildDateUtc": build_date_utc,
     "hostPlatform": {
         "os": "macos",
-        "minOsVersion": "27.0",
+        "minOsVersion": os.environ.get("NOTOVER_MACOS_DEPLOYMENT_TARGET", "26.0"),
         "arch": "arm64",
         "pageSizeBytes": 16384,
     },

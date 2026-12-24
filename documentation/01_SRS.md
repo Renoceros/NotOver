@@ -1,7 +1,7 @@
 # Software Requirements Specification (SRS) — NotOver
 
 - **Document Status:** `[ACTIVE]`
-- **Target Host Platform:** macOS 27.0+ (`Darwin 27.x`, Apple Silicon `arm64`, 16 KB page kernel, Metal 4)
+- **Target Host Platform:** macOS 26.0+ (Apple Silicon `arm64`, 16 KB page kernel, Metal 4; verified on macOS 27.0.1)
 - **License:** MIT (`LICENSE`) for Host Orchestrator; OSI-Approved FOSS Licenses for Engine Bundles
 
 ---
@@ -51,7 +51,7 @@
 ### 2.1 User Classes & Environments
 1. **Standard Mac Player:** Installs `NotOver.app` on Apple Silicon macOS 27+, adds Windows `.exe` installers or `.notover` archives, and launches games in **Standard Mode**.
 2. **FOSS Graphics / Wine Contributor:** Uses `notover` CLI and **Advanced Mode** to test `arm64ec-fex` vs `x86_64-rosetta-diagnostic` builds, inspect logs, and run `notover doctor --self-test`.
-3. **Target Host Environment:** Apple Silicon (`arm64`, M1–M5), macOS 27.0+ (`Darwin 27.x`), APFS volume, SIP enabled, Hardened Runtime active.
+3. **Target Host Environment:** Apple Silicon (`arm64`, M1–M5), macOS 26.0+ (verified on macOS 27.0.1), APFS volume, SIP enabled, Hardened Runtime active.
 
 ### 2.2 Product Constraints
 - Host orchestration targets in `Sources/` SHALL compile under Swift 6 (`swiftLanguageModes: [.v6]`) with zero external SwiftPM dependencies.
