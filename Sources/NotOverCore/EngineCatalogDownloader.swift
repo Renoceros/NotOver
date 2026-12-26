@@ -236,13 +236,72 @@ public struct EngineCatalogDownloader: Sendable {
     @discardableResult
     public func switchBottleEngine(bottleId: UUID, toEngineId: String) async throws -> BottleConfig {
         let registry = EngineRegistryActor(paths: paths)
-        _ = try await registry.engine(id: toEngineId)
+        let (engine, engineRootURL) = try await registry.engine(id: toEngineId)
 
         let bottleService = BottleCloneService(paths: paths)
-        var loaded = try bottleService.loadBottle(id: bottleId).config
-        loaded.engineId = toEngineId
-        try bottleService.saveBottle(loaded)
-        return loaded
+        var loaded = try bottleService.loadBottle(id: bottleId)
+        loaded.config.engineId = toEngineId
+        try bottleService.saveBottle(loaded.config)
+
+        try stageEngineRuntimeDLLs(engine: engine, engineRootURL: engineRootURL, into: loaded.prefixURL)
+        return loaded.config
+    }
+
+    private func stageEngineRuntimeDLLs(
+        engine: EngineManifest,
+        engineRootURL: URL,
+        into prefixURL: URL
+    ) throws {
+        let fm = FileManager.default
+        let resolved = engine.resolvedPaths(rootDirectory: engineRootURL)
+        let system32URL = prefixURL.appendingPathComponent("drive_c/windows/system32", isDirectory: true)
+        let syswow64URL = prefixURL.appendingPathComponent("drive_c/windows/syswow64", isDirectory: true)
+        try fm.createDirectory(at: system32URL, withIntermediateDirectories: true)
+
+        func copyIfPresent(_ src: URL?, to dst: URL) throws {
+            guard let src, fm.fileExists(atPath: src.path) else { return }
+            if fm.fileExists(atPath: dst.path) {
+                try fm.removeItem(at: dst)
+            }
+            try fm.copyItem(at: src, to: dst)
+        }
+
+        // Pre-stage FEX ARM64EC/WoW64 translators so wineboot -u child services can load xtajit64.dll immediately.
+        let winBuiltinArch = engine.translationProfile == .arm64ecFex ? "aarch64-windows" : "x86_64-windows"
+        let winBuiltinDir = resolved.rootURL
+            .appendingPathComponent("wine/lib/wine/\(winBuiltinArch)", isDirectory: true)
+
+        try copyIfPresent(resolved.fexArm64ecDllURL, to: system32URL.appendingPathComponent("xtajit64.dll"))
+        try copyIfPresent(resolved.fexWow64DllURL, to: system32URL.appendingPathComponent("xtajit.dll"))
+        try copyIfPresent(
+            winBuiltinDir.appendingPathComponent("libarm64ecfex.dll"),
+            to: system32URL.appendingPathComponent("libarm64ecfex.dll")
+        )
+        try copyIfPresent(
+            winBuiltinDir.appendingPathComponent("libwow64fex.dll"),
+            to: system32URL.appendingPathComponent("libwow64fex.dll")
+        )
+
+        if let dxmtDir = resolved.dxmtDllDirURL {
+            let winemetalSub = engine.translationProfile == .arm64ecFex ? "aarch64-windows" : "x86_64-windows"
+            try copyIfPresent(
+                dxmtDir.appendingPathComponent("\(winemetalSub)/winemetal.dll"),
+                to: system32URL.appendingPathComponent("winemetal.dll")
+            )
+            if fm.fileExists(atPath: syswow64URL.path) {
+                try copyIfPresent(
+                    dxmtDir.appendingPathComponent("i386-windows/winemetal.dll"),
+                    to: syswow64URL.appendingPathComponent("winemetal.dll")
+                )
+            }
+        }
+
+        // Remove stale GStreamer builtin from earlier Wine builds if absent from target engine.
+        let targetGstreamer = winBuiltinDir.appendingPathComponent("winegstreamer.dll")
+        let prefixGstreamer = system32URL.appendingPathComponent("winegstreamer.dll")
+        if fm.fileExists(atPath: prefixGstreamer.path), !fm.fileExists(atPath: targetGstreamer.path) {
+            try? fm.removeItem(at: prefixGstreamer)
+        }
     }
 
     private func extractArchive(at archiveURL: URL, into destinationURL: URL) throws {

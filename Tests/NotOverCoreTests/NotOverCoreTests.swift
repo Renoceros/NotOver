@@ -503,6 +503,22 @@ struct NotOverCoreTests {
             #expect(dxmtPlan.environment["VK_ICD_FILENAMES"] == nil)
             #expect(dxmtPlan.environment["WINEDLLOVERRIDES"] == "mscoree,mshtml=;d3d11,d3d10core,dxgi,winemetal=b,n")
 
+            // Verify wine.app/Contents/MacOS/wine takes precedence as wineExecutableURL when executable
+            let resolvedEngine = engine.resolvedPaths(rootDirectory: engineRootURL)
+            let wineAppExec = resolvedEngine.unixLibDirURL.appendingPathComponent("wine.app/Contents/MacOS/wine")
+            try fm.createDirectory(at: wineAppExec.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: wineAppExec)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wineAppExec.path)
+            let appPlan = try synthesizer.synthesizeLaunchPlan(
+                game: dxmtGame,
+                bottle: bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRootURL
+            )
+            #expect(appPlan.wineExecutableURL.path == wineAppExec.standardizedFileURL.path)
+            #expect(appPlan.environment["WINELOADER"] == wineAppExec.standardizedFileURL.path)
+
             // Verify G:\ DOS path synthesis when bottle maps g: to the game folder
             var mappedBottle = bottle
             mappedBottle.driveMappings = ["g:": "/Games/PapersPlease"]
@@ -860,8 +876,17 @@ struct NotOverCoreTests {
         )
         #expect(created.config.engineId == "wine-other-r1")
 
+        let fexDir = paths.enginesDirURL.appendingPathComponent("wine-test-r4/fex", isDirectory: true)
+        try fm.createDirectory(at: fexDir, withIntermediateDirectories: true)
+        try Data("xtajit64".utf8).write(to: fexDir.appendingPathComponent("xtajit64.dll"))
+        try Data("xtajit".utf8).write(to: fexDir.appendingPathComponent("xtajit.dll"))
+        try Data("stale-gst".utf8).write(to: created.prefixURL.appendingPathComponent("drive_c/windows/system32/winegstreamer.dll"))
+
         let switched = try await downloader.switchBottleEngine(bottleId: created.config.bottleId, toEngineId: "wine-test-r4")
         #expect(switched.engineId == "wine-test-r4")
+        #expect(fm.fileExists(atPath: created.prefixURL.appendingPathComponent("drive_c/windows/system32/xtajit64.dll").path))
+        #expect(fm.fileExists(atPath: created.prefixURL.appendingPathComponent("drive_c/windows/system32/xtajit.dll").path))
+        #expect(!fm.fileExists(atPath: created.prefixURL.appendingPathComponent("drive_c/windows/system32/winegstreamer.dll").path))
     }
 
     // MARK: - GameInstallerService Tests

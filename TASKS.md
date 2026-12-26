@@ -108,3 +108,4 @@ All engineering work in **NotOver** is decomposed into atomic, dependency-linked
 | `TASK-605` | Stage 3 | `core` | `[DONE]` | Support ordered multi-setup installer sequences (`Base -> DLC -> Patch`) and multi-part `.bin` chunk bundling across `RunInstallerSheet`, `.notover` recipes, and `notover` CLI (`#21`). | `TASK-604` |
 | `TASK-607` | Stage 3 | `bridges` | `[DONE]` | Fix `.app` shortcut export to `/Applications/Games`, embed `AppIcon.icns`, add `NSSavePanel` + Finder reveal, and detach LaunchServices spawn. | `TASK-605` |
 | `TASK-608` | Stage 3 | `engine` | `[DONE]` | Target `macOS 26.0` (`MacOSX26.5.sdk`, `ac_cv_func_pipe2=no`, `vtool` dylib normalization) across `wine-11.23-arm64ec-fex-r1` recipes and compatibility gate. | `TASK-607` |
+| `TASK-609` | Stage 3 | `core` | `[DONE]` | Spawn `wine.app` (`x18` toggle) directly in `EnvironmentSynthesizer` and pre-stage FEX/DXMT DLLs during `switchBottleEngine`. | `TASK-608` |
