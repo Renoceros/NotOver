@@ -98,7 +98,7 @@ echo "[BUILD 9/10] Compiling wow64_seh_smoke32.exe (PE32 i686 WoW64 VEH + PAGE_G
   -o "$PROBES_OUT_DIR/wow64_seh_smoke32.exe"
 "$STRIP_BIN" "$PROBES_OUT_DIR/wow64_seh_smoke32.exe"
 
-echo "[BUILD 10/10] Compiling notover_test.exe (PE32+ x86_64 <32 KB Verification Harness)..."
+echo "[BUILD 10/11] Compiling notover_test.exe (PE32+ x86_64 <32 KB Verification Harness)..."
 "$CC_X64" -Os -Wall -Wextra -Werror -fno-ident -Wl,--gc-sections \
   "$PROBES_SRC_DIR/notover_test.c" \
   -ld3d11 -ldxgi -luuid -lgdi32 -luser32 \
@@ -111,8 +111,14 @@ if [[ "$TEST_EXE_BYTES" -ge 32768 ]]; then
 fi
 echo "  [PASS] notover_test.exe size verified: ${TEST_EXE_BYTES} bytes (< 32768)"
 
+echo "[BUILD 11/11] Compiling kuser_shared_data_smoke.exe (PE32+ x86_64 0x7ffe0000 read probe)..."
+"$CC_X64" "${COMMON_CFLAGS[@]}" \
+  "$PROBES_SRC_DIR/kuser_shared_data_smoke.c" \
+  -o "$PROBES_OUT_DIR/kuser_shared_data_smoke.exe"
+"$STRIP_BIN" "$PROBES_OUT_DIR/kuser_shared_data_smoke.exe"
+
 echo "[VERIFY] Inspecting compiled PE probe headers and SHA-256 digests..."
-for exe in pe_exit64.exe pe_exit32.exe d3d9_smoke.exe d3d9_smoke32.exe opengl_smoke.exe d3d11_smoke.exe d3d12_smoke.exe mfplat_gc_smoke.exe wow64_seh_smoke32.exe notover_test.exe; do
+for exe in pe_exit64.exe pe_exit32.exe d3d9_smoke.exe d3d9_smoke32.exe opengl_smoke.exe d3d11_smoke.exe d3d12_smoke.exe mfplat_gc_smoke.exe wow64_seh_smoke32.exe notover_test.exe kuser_shared_data_smoke.exe; do
   full="$PROBES_OUT_DIR/$exe"
   if [[ ! -f "$full" ]]; then
     echo "[FAIL] Missing output binary: $full" >&2

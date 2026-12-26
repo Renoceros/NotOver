@@ -75,3 +75,8 @@
 ### `D-013` — Ordered Multi-Setup Installer Queue & Info-ZIP Zip64 Store Mode for `.notover` (`#21`, `0.3.0-m1 (4)`)
 - **Decided On:** `2026-12-23`
 - **Decision:** Extend `NotOverRecipe` with backward-compatible `installerSteps` (`RecipeInstallerStep`) and add `GameInstallerService.orderInstallerSequence` (`Base -> Expansion/DLC -> Patch`) so multi-setup packs (e.g., Factorio base + Space Age `.bin` chunks) install sequentially into one bottle. Use APFS `clonefile(2)` staging plus `/usr/bin/zip -0` (store mode) for payloads `> 32 MB` and `/usr/bin/unzip` extraction after empirical testing proved `ditto -c -k` emits corrupt offsets above 4 GiB.
+
+### `D-014` — ARM64EC Dispatcher Fault Redirection for Legacy Low `KUSER_SHARED_DATA` Reads (`TASK-610`)
+- **Decided On:** `2026-12-26`
+- **Decision:** Apply `engine-recipes/patches/fex/0001-ARM64EC-Redirect-highmem-KUSER_SHARED_DATA-reads.patch` (`Source/Windows/ARM64EC/Module.cpp`, `HandleLowSharedUserDataRead`) so FEX intercepts `STATUS_ACCESS_VIOLATION` read faults in `[0x7FFE0000, 0x7FFE1000)`, verifies at runtime via `NtQueryVirtualMemory` that `0x7FFE0000` is unmapped (`MEM_FREE`) and `0x1007FFE0000` is committed (`MEM_COMMIT`), emulates the faulting ARM64 scalar/pair/TSO/SIMD load against `0x1007FFE0000 + offset`, and advances `Pc` by 4 before guest SEH dispatch.
+- **Rationale:** Enables 64-bit commercial games with hardcoded `0x7FFE0000` reads (such as `GenshinImpact.exe`) to run cleanly in `highmem` mode on stock SIP-enabled macOS without `com.apple.developer.cross-architecture-support` or guest binary patching, while preserving zero overhead and native behavior if a `--mode 4k` loader is later provisioned.

@@ -1,0 +1,206 @@
+diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
+index 167ae27..fa99087 100644
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -50,6 +50,7 @@ $end_info$
+ #include "BTInterface.h"
+ #include "Windows/Common/SHMStats.h"
+ 
++#include <atomic>
+ #include <cstdint>
+ #include <cstdio>
+ #include <type_traits>
+@@ -380,6 +381,181 @@ static bool HandleUnalignedAccess(const ThreadCPUArea CPUArea, ARM64_NT_CONTEXT&
+   return Result.has_value();
+ }
+ 
++static uint64_t HighSharedUserDataBase() {
++  static constexpr uint64_t LowVA = 0x7ffe0000ULL;
++  static constexpr uint64_t HighVA = 0x1007ffe0000ULL;
++  static std::atomic<int64_t> Cached {-1};
++
++  int64_t val = Cached.load(std::memory_order_acquire);
++  if (val >= 0) {
++    return static_cast<uint64_t>(val);
++  }
++
++  uint64_t resolved = 0;
++  MEMORY_BASIC_INFORMATION lowInfo {};
++  MEMORY_BASIC_INFORMATION highInfo {};
++  if (NtQueryVirtualMemory(NtCurrentProcess(), reinterpret_cast<void*>(LowVA), MemoryBasicInformation, &lowInfo, sizeof(lowInfo), nullptr) ==
++        STATUS_SUCCESS &&
++      lowInfo.State == MEM_FREE &&
++      NtQueryVirtualMemory(NtCurrentProcess(), reinterpret_cast<void*>(HighVA), MemoryBasicInformation, &highInfo, sizeof(highInfo), nullptr) ==
++        STATUS_SUCCESS &&
++      highInfo.State == MEM_COMMIT) {
++    resolved = HighVA;
++  }
++
++  Cached.store(static_cast<int64_t>(resolved), std::memory_order_release);
++  return resolved;
++}
++
++static bool ReadHighSharedBytes(uint64_t HighBase, uint64_t FaultAddress, size_t ByteCount, void* Out) {
++  const uint64_t offset = FaultAddress - 0x7ffe0000ULL;
++  if (offset + ByteCount > 0x1000ULL) {
++    return false;
++  }
++  memcpy(Out, reinterpret_cast<const void*>(HighBase + offset), ByteCount);
++  return true;
++}
++
++static void WriteGPRSignedOrUnsigned(ARM64_NT_CONTEXT& Context, uint32_t Reg, uint64_t RawVal, uint32_t Bytes, bool Signed, bool To64) {
++  if (Reg >= 31) {
++    return;
++  }
++  uint64_t out = RawVal;
++  if (Signed) {
++    switch (Bytes) {
++    case 1: out = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int8_t>(RawVal))); break;
++    case 2: out = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(RawVal))); break;
++    case 4: out = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(RawVal))); break;
++    default: break;
++    }
++    if (!To64) {
++      out &= 0xFFFF'FFFFULL;
++    }
++  }
++  Context.X[Reg] = out;
++}
++
++static bool HandleLowSharedUserDataRead(uint64_t FaultAddress, ARM64_NT_CONTEXT& Context) {
++  if (FaultAddress < 0x7ffe0000ULL || FaultAddress >= 0x7ffe1000ULL) {
++    return false;
++  }
++  const uint64_t HighBase = HighSharedUserDataBase();
++  if (!HighBase) {
++    return false;
++  }
++
++  const uint32_t Instr = *reinterpret_cast<const uint32_t*>(Context.Pc);
++  const uint32_t Rt = Instr & 0x1FU;
++  const uint32_t Rn = (Instr >> 5) & 0x1FU;
++
++  // 1. Load/Store register family (unsigned imm, unscaled ldur, pre/post-index, register offset, or ldapr)
++  if ((Instr & 0x3A000000U) == 0x38000000U) {
++    const uint32_t SizeBits = (Instr >> 30) & 0x3U;
++    const uint32_t V = (Instr >> 26) & 0x1U;
++    const uint32_t Opc = (Instr >> 22) & 0x3U;
++
++    // Filter out stores (Opc == 0 except 128-bit SIMD load Opc == 3 && SizeBits == 0) and non-load subencodings
++    const bool IsSingleLoad = (V == 0) ? (Opc != 0) : (Opc == 1 || (Opc == 3 && SizeBits == 0));
++    if (!IsSingleLoad) {
++      return false;
++    }
++
++    const bool IsUnsignedImm = (Instr & 0x01000000U) != 0;
++    const bool IsRegOffset = !IsUnsignedImm && ((Instr & 0x00200C00U) == 0x00200800U);
++    const bool IsUnscaledOrWriteback = !IsUnsignedImm && ((Instr & 0x00200000U) == 0);
++    const bool IsLdapr = (Instr & 0x3FFFFC00U) == 0x38BFC000U;
++    if (!IsUnsignedImm && !IsRegOffset && !IsUnscaledOrWriteback && !IsLdapr) {
++      return false;
++    }
++
++    const size_t Bytes = (V == 1 && Opc == 3 && SizeBits == 0) ? 16U : (1U << SizeBits);
++    alignas(16) uint8_t Buf[16] {};
++    if (!ReadHighSharedBytes(HighBase, FaultAddress, Bytes, Buf)) {
++      return false;
++    }
++
++    if (V == 0) {
++      uint64_t RawVal = 0;
++      memcpy(&RawVal, Buf, Bytes);
++      const bool Signed = (Opc == 2 || Opc == 3);
++      const bool To64 = (Opc == 2) || (SizeBits == 3);
++      WriteGPRSignedOrUnsigned(Context, Rt, RawVal, static_cast<uint32_t>(Bytes), Signed, To64);
++    } else {
++      memset(&Context.V[Rt], 0, sizeof(Context.V[Rt]));
++      memcpy(&Context.V[Rt], Buf, Bytes);
++    }
++
++    // Apply pre/post-index Rn writeback when present
++    if (IsUnscaledOrWriteback) {
++      const uint32_t IndexMode = (Instr >> 10) & 0x3U;
++      if ((IndexMode == 1 || IndexMode == 3) && Rn < 31) {
++        const int64_t Simm9 = static_cast<int64_t>(static_cast<int32_t>(Instr << 11) >> 23);
++        Context.X[Rn] += static_cast<uint64_t>(Simm9);
++      }
++    }
++
++    Context.Pc += 4;
++    return true;
++  }
++
++  // 2. Load Pair (ldp / ldpsw)
++  if ((Instr & 0x3A400000U) == 0x28400000U) {
++    const uint32_t Opc = (Instr >> 30) & 0x3U;
++    const uint32_t V = (Instr >> 26) & 0x1U;
++    const uint32_t Rt2 = (Instr >> 10) & 0x1FU;
++    if ((V == 0 && Opc > 2) || (V == 1 && Opc > 2)) {
++      return false;
++    }
++    const size_t ElemBytes = (V == 0) ? ((Opc == 2) ? 8U : 4U) : (4U << Opc);
++    alignas(16) uint8_t Buf[32] {};
++    if (!ReadHighSharedBytes(HighBase, FaultAddress, ElemBytes * 2U, Buf)) {
++      return false;
++    }
++    if (V == 0) {
++      uint64_t v1 = 0, v2 = 0;
++      memcpy(&v1, Buf, ElemBytes);
++      memcpy(&v2, Buf + ElemBytes, ElemBytes);
++      const bool Signed = (Opc == 1);
++      WriteGPRSignedOrUnsigned(Context, Rt, v1, static_cast<uint32_t>(ElemBytes), Signed, true);
++      WriteGPRSignedOrUnsigned(Context, Rt2, v2, static_cast<uint32_t>(ElemBytes), Signed, true);
++    } else {
++      memset(&Context.V[Rt], 0, sizeof(Context.V[Rt]));
++      memset(&Context.V[Rt2], 0, sizeof(Context.V[Rt2]));
++      memcpy(&Context.V[Rt], Buf, ElemBytes);
++      memcpy(&Context.V[Rt2], Buf + ElemBytes, ElemBytes);
++    }
++    const uint32_t ModeBits = (Instr >> 23) & 0x3U;
++    if ((ModeBits == 1 || ModeBits == 3) && Rn < 31) {
++      const int64_t Simm7 = static_cast<int64_t>(static_cast<int32_t>(Instr << 10) >> 25);
++      Context.X[Rn] += static_cast<uint64_t>(Simm7 * static_cast<int64_t>(ElemBytes));
++    }
++    Context.Pc += 4;
++    return true;
++  }
++
++  // 3. LDAR / LDAPR unscaled (ldapur* = 0x19400000, ldar* = 0x08DFFC00)
++  if ((Instr & 0x3FE00C00U) == 0x19400000U || (Instr & 0x3FFFFC00U) == 0x08DFFC00U) {
++    const uint32_t SizeBits = (Instr >> 30) & 0x3U;
++    const size_t Bytes = 1U << SizeBits;
++    uint64_t RawVal = 0;
++    if (!ReadHighSharedBytes(HighBase, FaultAddress, Bytes, &RawVal)) {
++      return false;
++    }
++    bool Signed = false;
++    bool To64 = (SizeBits == 3);
++    if ((Instr & 0x3FE00C00U) == 0x19400000U) {
++      const uint32_t Opc = (Instr >> 22) & 0x3U;
++      Signed = (Opc == 2 || Opc == 3);
++      To64 = (Opc == 2) || (SizeBits == 3);
++    }
++    WriteGPRSignedOrUnsigned(Context, Rt, RawVal, static_cast<uint32_t>(Bytes), Signed, To64);
++    Context.Pc += 4;
++    return true;
++  }
++
++  return false;
++}
++
+ static void LoadStateFromECContext(FEXCore::Core::InternalThreadState* Thread, CONTEXT& Context) {
+   auto& State = Thread->CurrentFrame->State;
+ 
+@@ -876,6 +1052,11 @@ bool ResetToConsistentStateImpl(const ThreadCPUArea CPUArea, EXCEPTION_RECORD* E
+       return true;
+     }
+ 
++    if (Exception->ExceptionInformation[0] == 0 && Exception::HandleLowSharedUserDataRead(FaultAddress, *NativeContext)) {
++      LogMan::Msg::DFmt("Redirected highmem KUSER_SHARED_DATA read: pc={:X} fault={:X}", NativeContext->Pc - 4, FaultAddress);
++      return true;
++    }
++
+     std::scoped_lock Lock(ThreadCreationMutex);
+     if (InvalidationTracker && InvalidationTracker->HandleRWXAccessViolation(Thread, NativeContext->Pc, FaultAddress)) {
+       FEXCORE_PROFILE_INSTANT_INCREMENT(Thread, AccumulatedSMCCount, 1);
