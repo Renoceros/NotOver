@@ -15,6 +15,9 @@ let package = Package(
         .executable(name: "notover", targets: ["NotOverCLI"]),
         .executable(name: "NotOverApp", targets: ["NotOverApp"])
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0")
+    ],
     targets: [
         .target(
             name: "NotOverModels",
@@ -53,7 +56,8 @@ let package = Package(
                 "NotOverPE",
                 "NotOverCore",
                 "NotOverRuntime",
-                "NotOverBridges"
+                "NotOverBridges",
+                .product(name: "Sparkle", package: "Sparkle")
             ],
             exclude: ["Resources"]
         ),
