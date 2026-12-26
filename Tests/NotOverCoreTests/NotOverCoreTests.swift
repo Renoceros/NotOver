@@ -1355,4 +1355,71 @@ struct NotOverCoreTests {
             #expect(inspected.payloadEntries.contains("payload/setup_factorio_space_age_2.0.11_(77293)-2.bin"))
         }
     }
+
+    @Test("All tool and installer LaunchPlans prefer wine.app loader when executable")
+    func allLaunchPlansPreferEntitledWineAppLoader() async throws {
+        try await withTemporaryAppPaths { paths, sandboxURL in
+            let engine = makeTestEngineManifest()
+            let engineRootURL = paths.enginesDirURL.appendingPathComponent(engine.engineId, isDirectory: true)
+            let resolved = engine.resolvedPaths(rootDirectory: engineRootURL)
+
+            #expect(resolved.preferredWineLoaderURL == resolved.wineBinaryURL)
+
+            let appBinary = resolved.unixLibDirURL
+                .appendingPathComponent("wine.app/Contents/MacOS/wine", isDirectory: false)
+            try FileManager.default.createDirectory(
+                at: appBinary.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try Data("#!/bin/sh\n".utf8).write(to: appBinary)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: appBinary.path)
+
+            #expect(resolved.preferredWineLoaderURL == appBinary)
+
+            let prefixURL = sandboxURL.appendingPathComponent("LoaderPrefix", isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: prefixURL.appendingPathComponent("drive_c", isDirectory: true),
+                withIntermediateDirectories: true
+            )
+            var bottle = BottleConfig(displayName: "Loader Test", engineId: engine.engineId)
+
+            let regPlan = RegistrySynthesizer().synthesizeApplyLaunchPlan(
+                for: bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRootURL
+            )
+            #expect(regPlan.wineExecutableURL == appBinary)
+            #expect(regPlan.targetExecutableURL == appBinary)
+            #expect(regPlan.environment["WINELOADER"] == appBinary.path)
+
+            let verbInstaller = DependencyVerbInstaller(cacheDirectoryURL: sandboxURL)
+            let verbSpec = try verbInstaller.verb(id: "vcrun2022_x64")
+            let dummyVerb = sandboxURL.appendingPathComponent("vc_redist.x64.exe")
+            try Data("MZ".utf8).write(to: dummyVerb)
+            let verbPlan = verbInstaller.synthesizeVerbLaunchPlan(
+                spec: verbSpec,
+                artifactURL: dummyVerb,
+                bottle: bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRootURL
+            )
+            #expect(verbPlan.wineExecutableURL == appBinary)
+            #expect(verbPlan.environment["WINELOADER"] == appBinary.path)
+
+            let dummyMsi = sandboxURL.appendingPathComponent("setup.msi")
+            try Data("MSI".utf8).write(to: dummyMsi)
+            let msiPrepared = try GameInstallerService().synthesizeInstallerLaunchPlan(
+                installerURL: dummyMsi,
+                bottle: &bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRootURL
+            )
+            #expect(msiPrepared.plan.wineExecutableURL == appBinary)
+            #expect(msiPrepared.plan.targetExecutableURL == appBinary)
+            #expect(msiPrepared.plan.environment["WINELOADER"] == appBinary.path)
+        }
+    }
 }

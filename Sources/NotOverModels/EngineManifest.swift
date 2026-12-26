@@ -191,6 +191,57 @@ public struct ResolvedEnginePaths: Sendable, Equatable {
     public let vkd3dProtonDllDirURL: URL?
     public let d9mtDllDirURL: URL?
     public let goldenTemplatePrefixDirURL: URL
+
+    /// Resolves `unixLibDirURL/wine.app/Contents/MacOS/wine` when present so ARM64EC Wine
+    /// processes receive the `custom-x18-abi-toggle` entitlement; falls back to `wineBinaryURL`.
+    public var preferredWineLoaderURL: URL {
+        let bundleLoaderURL = unixLibDirURL
+            .appendingPathComponent("wine.app/Contents/MacOS/wine", isDirectory: false)
+        if FileManager.default.isExecutableFile(atPath: bundleLoaderURL.path) {
+            return bundleLoaderURL
+        }
+        return wineBinaryURL
+    }
+
+    /// Synthesizes a sanitized Wine environment with unified `WINELOADER`, sync primitive,
+    /// and Cellar `DYLD_FALLBACK_LIBRARY_PATH`.
+    public func baseRuntimeEnvironment(
+        prefixURL: URL,
+        syncPrimitive: SyncPrimitive,
+        wineDebug: String = "-all"
+    ) -> [String: String] {
+        let standardizedPrefixURL = prefixURL.standardizedFileURL
+        let wineLoaderURL = preferredWineLoaderURL
+        let wineLibURL = rootURL.appendingPathComponent("wine/lib").standardizedFileURL
+
+        var dyldPaths: [String] = []
+        for candidate in [unixLibDirURL.path, wineLibURL.path, "/usr/lib"] where !dyldPaths.contains(candidate) {
+            dyldPaths.append(candidate)
+        }
+
+        var env: [String: String] = [
+            "HOME": FileManager.default.homeDirectoryForCurrentUser.path,
+            "USER": ProcessInfo.processInfo.userName,
+            "TMPDIR": NSTemporaryDirectory(),
+            "PATH": "\(wineBinaryURL.deletingLastPathComponent().path):/usr/bin:/bin:/usr/sbin:/sbin",
+            "WINEPREFIX": standardizedPrefixURL.path,
+            "WINELOADER": wineLoaderURL.path,
+            "WINESERVER": wineserverBinaryURL.path,
+            "WINEDEBUG": wineDebug,
+            "DYLD_FALLBACK_LIBRARY_PATH": dyldPaths.joined(separator: ":")
+        ]
+
+        switch syncPrimitive {
+        case .msync:
+            env["WINEMSYNC"] = "1"
+        case .esync:
+            env["WINEESYNC"] = "1"
+        case .server:
+            break
+        }
+
+        return env
+    }
 }
 
 public struct EngineManifest: Codable, Sendable, Equatable, Identifiable {

@@ -307,29 +307,11 @@ struct NotOverCLIEntry {
             if rest.contains("--apply") {
                 let registry = EngineRegistryActor(paths: paths)
                 let (engine, engineRoot) = try await registry.engine(id: config.engineId)
-                let resolved = engine.resolvedPaths(rootDirectory: engineRoot)
-                let wineLibURL = resolved.rootURL.appendingPathComponent("wine/lib").standardizedFileURL
-                let plan = LaunchPlan(
-                    gameId: UUID(),
-                    title: "Regedit Apply",
-                    bottleId: config.bottleId,
-                    engineId: engine.engineId,
-                    translationProfile: engine.translationProfile,
+                let plan = RegistrySynthesizer().synthesizeApplyLaunchPlan(
+                    for: config,
                     prefixURL: prefixURL,
-                    wineExecutableURL: resolved.wineBinaryURL,
-                    wineserverExecutableURL: resolved.wineserverBinaryURL,
-                    targetExecutableURL: resolved.wineBinaryURL,
-                    windowsExecutablePath: nil,
-                    workingDirectoryURL: prefixURL,
-                    arguments: ["regedit", "/S", "C:\\windows\\temp\\notover-display.reg"],
-                    environment: [
-                        "WINEPREFIX": prefixURL.path,
-                        "WINELOADER": resolved.wineBinaryURL.path,
-                        "WINESERVER": resolved.wineserverBinaryURL.path,
-                        "WINEDEBUG": "-all",
-                        "DYLD_FALLBACK_LIBRARY_PATH": [resolved.unixLibDirURL.path, wineLibURL.path, "/usr/lib"].joined(separator: ":")
-                    ],
-                    graphicsRoute: GraphicsRoute(backend: .gdiSoftware, vulkanIcd: .none)
+                    engine: engine,
+                    engineRootURL: engineRoot
                 )
                 let summary = try await WineProcessSupervisor().execute(plan: plan)
                 print("[APPLIED] regedit exit=\(summary.exitCode) cleanReap=\(summary.reaperCleanShutdown)")

@@ -57,4 +57,35 @@ public struct RegistrySynthesizer: Sendable {
         try content.write(to: regURL, atomically: true, encoding: .utf8)
         return regURL
     }
+
+    public func synthesizeApplyLaunchPlan(
+        for config: BottleConfig,
+        prefixURL: URL,
+        engine: EngineManifest,
+        engineRootURL: URL,
+        title: String = "Regedit Apply"
+    ) -> LaunchPlan {
+        let resolved = engine.resolvedPaths(rootDirectory: engineRootURL)
+        let loaderURL = resolved.preferredWineLoaderURL
+        let standardizedPrefixURL = prefixURL.standardizedFileURL
+        return LaunchPlan(
+            gameId: UUID(),
+            title: title,
+            bottleId: config.bottleId,
+            engineId: engine.engineId,
+            translationProfile: engine.translationProfile,
+            prefixURL: standardizedPrefixURL,
+            wineExecutableURL: loaderURL,
+            wineserverExecutableURL: resolved.wineserverBinaryURL,
+            targetExecutableURL: loaderURL,
+            windowsExecutablePath: nil,
+            workingDirectoryURL: standardizedPrefixURL,
+            arguments: ["regedit", "/S", "C:\\windows\\temp\\notover-display.reg"],
+            environment: resolved.baseRuntimeEnvironment(
+                prefixURL: standardizedPrefixURL,
+                syncPrimitive: config.syncPrimitive
+            ),
+            graphicsRoute: GraphicsRoute(backend: .gdiSoftware, vulkanIcd: .none)
+        )
+    }
 }

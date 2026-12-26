@@ -58,6 +58,7 @@ public final class AppStore {
     public var runningGameIds: Set<UUID> = []
     public var stoppingGameIds: Set<UUID> = []
     public var stoppingBottleIds: Set<UUID> = []
+    private var pendingBottleTasks: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]
     public var activeInstallerSessionId: UUID?
     public var pendingImportURL: URL?
     public var liveTelemetry: [UUID: ProcessTelemetrySnapshot] = [:]
@@ -622,6 +623,10 @@ public final class AppStore {
 
         Task {
             do {
+                if let pending = self.pendingBottleTasks[game.bottleId] {
+                    self.statusMessage = "[WAITING] Finishing bottle configuration before launching '\(game.title)'..."
+                    await pending.task.value
+                }
                 var (bottle, _, prefixURL) = try currentBottleService.loadBottle(id: game.bottleId)
                 let exeURL = URL(fileURLWithPath: game.executablePath).standardizedFileURL
                 guard FileManager.default.fileExists(atPath: exeURL.path) else {
@@ -870,36 +875,28 @@ public final class AppStore {
         let currentBottleService = self.bottleService
         let currentRegistry = self.engineRegistry
         let currentSupervisor = self.supervisor
-        Task {
-            defer { self.isBusy = false }
+        let previous = pendingBottleTasks[updated.bottleId]
+        let taskToken = UUID()
+        let task = Task {
+            if let previous {
+                await previous.task.value
+            }
+            defer {
+                self.isBusy = false
+                if self.pendingBottleTasks[updated.bottleId]?.token == taskToken {
+                    self.pendingBottleTasks.removeValue(forKey: updated.bottleId)
+                }
+            }
             do {
                 try currentBottleService.saveBottle(updated)
                 let (_, _, prefixURL) = try currentBottleService.loadBottle(id: updated.bottleId)
                 _ = try RegistrySynthesizer().writeRegistryPatchFile(for: updated, inside: prefixURL)
                 let (engine, engineRoot) = try await currentRegistry.engine(id: updated.engineId)
-                let resolved = engine.resolvedPaths(rootDirectory: engineRoot)
-                let wineLibURL = resolved.rootURL.appendingPathComponent("wine/lib").standardizedFileURL
-                let plan = LaunchPlan(
-                    gameId: UUID(),
-                    title: "Regedit Apply",
-                    bottleId: updated.bottleId,
-                    engineId: engine.engineId,
-                    translationProfile: engine.translationProfile,
+                let plan = RegistrySynthesizer().synthesizeApplyLaunchPlan(
+                    for: updated,
                     prefixURL: prefixURL,
-                    wineExecutableURL: resolved.wineBinaryURL,
-                    wineserverExecutableURL: resolved.wineserverBinaryURL,
-                    targetExecutableURL: resolved.wineBinaryURL,
-                    windowsExecutablePath: nil,
-                    workingDirectoryURL: prefixURL,
-                    arguments: ["regedit", "/S", "C:\\windows\\temp\\notover-display.reg"],
-                    environment: [
-                        "WINEPREFIX": prefixURL.path,
-                        "WINELOADER": resolved.wineBinaryURL.path,
-                        "WINESERVER": resolved.wineserverBinaryURL.path,
-                        "WINEDEBUG": "-all",
-                        "DYLD_FALLBACK_LIBRARY_PATH": [resolved.unixLibDirURL.path, wineLibURL.path, "/usr/lib"].joined(separator: ":")
-                    ],
-                    graphicsRoute: GraphicsRoute(backend: .gdiSoftware, vulkanIcd: .none)
+                    engine: engine,
+                    engineRootURL: engineRoot
                 )
                 _ = try await currentSupervisor.execute(plan: plan)
                 await self.reloadAll()
@@ -908,6 +905,7 @@ public final class AppStore {
                 self.errorMessage = error.localizedDescription
             }
         }
+        pendingBottleTasks[updated.bottleId] = (token: taskToken, task: task)
     }
 
     public func installVerb(_ verbId: String, into bottleId: UUID) {
@@ -915,8 +913,18 @@ public final class AppStore {
         let currentBottleService = self.bottleService
         let currentRegistry = self.engineRegistry
         let currentSupervisor = self.supervisor
-        Task {
-            defer { self.isBusy = false }
+        let previous = pendingBottleTasks[bottleId]
+        let taskToken = UUID()
+        let task = Task {
+            if let previous {
+                await previous.task.value
+            }
+            defer {
+                self.isBusy = false
+                if self.pendingBottleTasks[bottleId]?.token == taskToken {
+                    self.pendingBottleTasks.removeValue(forKey: bottleId)
+                }
+            }
             do {
                 let installer = DependencyVerbInstaller()
                 let spec = try installer.verb(id: verbId)
@@ -942,6 +950,7 @@ public final class AppStore {
                 self.errorMessage = error.localizedDescription
             }
         }
+        pendingBottleTasks[bottleId] = (token: taskToken, task: task)
     }
 
     public func purgeShaderVault() {
@@ -1412,29 +1421,12 @@ public final class AppStore {
         try bottleService.saveBottle(updated)
 
         _ = try RegistrySynthesizer().writeRegistryPatchFile(for: updated, inside: prefixURL)
-        let resolved = engine.resolvedPaths(rootDirectory: engineRoot)
-        let wineLibURL = resolved.rootURL.appendingPathComponent("wine/lib").standardizedFileURL
-        let regPlan = LaunchPlan(
-            gameId: UUID(),
-            title: "Regedit Recipe Apply",
-            bottleId: updated.bottleId,
-            engineId: engine.engineId,
-            translationProfile: engine.translationProfile,
+        let regPlan = RegistrySynthesizer().synthesizeApplyLaunchPlan(
+            for: updated,
             prefixURL: prefixURL,
-            wineExecutableURL: resolved.wineBinaryURL,
-            wineserverExecutableURL: resolved.wineserverBinaryURL,
-            targetExecutableURL: resolved.wineBinaryURL,
-            windowsExecutablePath: nil,
-            workingDirectoryURL: prefixURL,
-            arguments: ["regedit", "/S", "C:\\windows\\temp\\notover-display.reg"],
-            environment: [
-                "WINEPREFIX": prefixURL.path,
-                "WINELOADER": resolved.wineBinaryURL.path,
-                "WINESERVER": resolved.wineserverBinaryURL.path,
-                "WINEDEBUG": "-all",
-                "DYLD_FALLBACK_LIBRARY_PATH": [resolved.unixLibDirURL.path, wineLibURL.path, "/usr/lib"].joined(separator: ":")
-            ],
-            graphicsRoute: GraphicsRoute(backend: .gdiSoftware, vulkanIcd: .none)
+            engine: engine,
+            engineRootURL: engineRoot,
+            title: "Regedit Recipe Apply"
         )
         _ = try await supervisor.execute(plan: regPlan)
 
