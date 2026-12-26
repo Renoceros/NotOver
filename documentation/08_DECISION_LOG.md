@@ -80,3 +80,8 @@
 - **Decided On:** `2026-12-26`
 - **Decision:** Apply `engine-recipes/patches/fex/0001-ARM64EC-Redirect-highmem-KUSER_SHARED_DATA-reads.patch` (`Source/Windows/ARM64EC/Module.cpp`, `HandleLowSharedUserDataRead`) so FEX intercepts `STATUS_ACCESS_VIOLATION` read faults in `[0x7FFE0000, 0x7FFE1000)`, verifies at runtime via `NtQueryVirtualMemory` that `0x7FFE0000` is unmapped (`MEM_FREE`) and `0x1007FFE0000` is committed (`MEM_COMMIT`), emulates the faulting ARM64 scalar/pair/TSO/SIMD load against `0x1007FFE0000 + offset`, and advances `Pc` by 4 before guest SEH dispatch.
 - **Rationale:** Enables 64-bit commercial games with hardcoded `0x7FFE0000` reads (such as `GenshinImpact.exe`) to run cleanly in `highmem` mode on stock SIP-enabled macOS without `com.apple.developer.cross-architecture-support` or guest binary patching, while preserving zero overhead and native behavior if a `--mode 4k` loader is later provisioned.
+
+### `D-015` — Cooperative `SuspendDoorbell` Checks on Backward Conditional Branches in `FEXCore` (`TASK-612`)
+- **Decided On:** `2026-12-26`
+- **Decision:** Apply `engine-recipes/patches/fex/0002-ARM64EC-Emit-suspend-check-on-backward-CondJump.patch` so `Arm64JITCore::Op_CondJump` (`BranchOps.cpp`) emits `EmitSuspendInterruptCheck()` whenever `TrueTargetLabel->Backward.Location` is set.
+- **Rationale:** `JIT.cpp` already emitted `EmitSuspendInterruptCheck()` on backward unconditional `PendingTargetLabel` jumps and at block entry points, but intra-block backward conditional branches (such as x86_64 spinlocks and polling loops) omitted the doorbell check. Adding the check prevents multi-thread `SuspendThread` / `GetThreadContext` deadlocks during Unity GC and anti-tamper thread inspection without touching guest memory or `NZCV` flags.

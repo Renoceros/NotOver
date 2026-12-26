@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Fixed
+- **ARM64EC Backward Conditional Branch Cooperative Suspend Check & Engine Switch DLL Cleanup (`engine-recipes/`, `EngineCatalogDownloader`, `wine-11.23-arm64ec-fex-r1`):**
+  - Added `engine-recipes/patches/fex/0002-ARM64EC-Emit-suspend-check-on-backward-CondJump.patch` in `FEXCore::CPU::Arm64JITCore::Op_CondJump` (`BranchOps.cpp`) so backward conditional branches (`TrueTargetLabel->Backward.Location`) call `EmitSuspendInterruptCheck()`, preventing three-way `SuspendDoorbell` / `NtGetContextThread` deadlocks in tight x86_64 spin loops (such as `GenshinImpact.exe` after `FirstChangeToHomeCallback`).
+  - Added synthetic regression probe `engine-recipes/probes/suspend_spinloop_smoke.c` to `build-probes.sh` and `run-rung0-smoke.sh` (`10x` `SuspendThread` + `GetThreadContext` over a syscall-free tight backward loop).
+  - Updated `EngineCatalogDownloader.stageEngineRuntimeDLLs` (`syncBuiltinOrClear`) to clear stale FEX `xtajit64.dll` / `xtajit.dll` / `libarm64ecfex.dll` / `libwow64fex.dll` binaries when switching a bottle back to `x86_64-rosetta-diagnostic`.
 - **Unified `wine.app` Entitlement Loader & Bottle Maintenance Serialization (`EngineManifest`, `RegistrySynthesizer`, `AppStore`):**
   - Added `ResolvedEnginePaths.preferredWineLoaderURL` and `baseRuntimeEnvironment(prefixURL:syncPrimitive:wineDebug:)` so `RegistrySynthesizer.synthesizeApplyLaunchPlan`, `DependencyVerbInstaller`, `GameInstallerService`, `SelfTestHarnessRunner`, `EnvironmentSynthesizer`, `NotOverCLI`, and `AppStore` all launch `wine.app/Contents/MacOS/wine` (`custom-x18-abi-toggle`) instead of `wine/bin/wine` (fixing `regedit` / `wineboot` hangs in `wine-11.23-arm64ec-fex-r1`).
   - Serialized per-bottle maintenance tasks (`saveAndApplyBottleConfig`, `installVerb`) against `AppStore.launchGame` so clicking **Play** right after **Save & Apply Registry** waits cleanly instead of racing `wineserver`.

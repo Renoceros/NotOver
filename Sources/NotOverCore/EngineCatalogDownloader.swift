@@ -258,38 +258,39 @@ public struct EngineCatalogDownloader: Sendable {
         let syswow64URL = prefixURL.appendingPathComponent("drive_c/windows/syswow64", isDirectory: true)
         try fm.createDirectory(at: system32URL, withIntermediateDirectories: true)
 
-        func copyIfPresent(_ src: URL?, to dst: URL) throws {
-            guard let src, fm.fileExists(atPath: src.path) else { return }
+        func syncBuiltinOrClear(_ src: URL?, to dst: URL) throws {
             if fm.fileExists(atPath: dst.path) {
                 try fm.removeItem(at: dst)
             }
+            guard let src, fm.fileExists(atPath: src.path) else { return }
             try fm.copyItem(at: src, to: dst)
         }
 
-        // Pre-stage FEX ARM64EC/WoW64 translators so wineboot -u child services can load xtajit64.dll immediately.
+        // Pre-stage FEX ARM64EC/WoW64 translators (or clear them when switching to x86_64 Rosetta)
+        // so wineboot -u child services always match the active engine architecture.
         let winBuiltinArch = engine.translationProfile == .arm64ecFex ? "aarch64-windows" : "x86_64-windows"
         let winBuiltinDir = resolved.rootURL
             .appendingPathComponent("wine/lib/wine/\(winBuiltinArch)", isDirectory: true)
 
-        try copyIfPresent(resolved.fexArm64ecDllURL, to: system32URL.appendingPathComponent("xtajit64.dll"))
-        try copyIfPresent(resolved.fexWow64DllURL, to: system32URL.appendingPathComponent("xtajit.dll"))
-        try copyIfPresent(
+        try syncBuiltinOrClear(resolved.fexArm64ecDllURL, to: system32URL.appendingPathComponent("xtajit64.dll"))
+        try syncBuiltinOrClear(resolved.fexWow64DllURL, to: system32URL.appendingPathComponent("xtajit.dll"))
+        try syncBuiltinOrClear(
             winBuiltinDir.appendingPathComponent("libarm64ecfex.dll"),
             to: system32URL.appendingPathComponent("libarm64ecfex.dll")
         )
-        try copyIfPresent(
+        try syncBuiltinOrClear(
             winBuiltinDir.appendingPathComponent("libwow64fex.dll"),
             to: system32URL.appendingPathComponent("libwow64fex.dll")
         )
 
         if let dxmtDir = resolved.dxmtDllDirURL {
             let winemetalSub = engine.translationProfile == .arm64ecFex ? "aarch64-windows" : "x86_64-windows"
-            try copyIfPresent(
+            try syncBuiltinOrClear(
                 dxmtDir.appendingPathComponent("\(winemetalSub)/winemetal.dll"),
                 to: system32URL.appendingPathComponent("winemetal.dll")
             )
             if fm.fileExists(atPath: syswow64URL.path) {
-                try copyIfPresent(
+                try syncBuiltinOrClear(
                     dxmtDir.appendingPathComponent("i386-windows/winemetal.dll"),
                     to: syswow64URL.appendingPathComponent("winemetal.dll")
                 )
