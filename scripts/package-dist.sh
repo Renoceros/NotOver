@@ -88,6 +88,32 @@ rsync -a --delete \
   --exclude '.DS_Store' \
   "$ENGINE_SRC/" "$ENGINE_WORK/${ENGINE_ID}/"
 xattr -cr "$ENGINE_WORK/${ENGINE_ID}" || true
+
+if [[ "$APP_SIGN_IDENTITY" != "-" ]]; then
+  echo "[SIGN] Signing engine Mach-O binaries with '${APP_SIGN_IDENTITY}'..."
+  while IFS= read -r -d '' bin_file; do
+    if file -b "$bin_file" 2>/dev/null | grep -q "Mach-O"; then
+      if codesign -d --entitlements :- "$bin_file" 2>/dev/null | grep -q "<key>"; then
+        codesign --force --sign "$APP_SIGN_IDENTITY" --options runtime --timestamp --preserve-metadata=entitlements "$bin_file" 2>/dev/null \
+          || codesign --force --sign "$APP_SIGN_IDENTITY" --options runtime --timestamp=none --preserve-metadata=entitlements "$bin_file"
+      else
+        codesign --force --sign "$APP_SIGN_IDENTITY" --options runtime --timestamp "$bin_file" 2>/dev/null \
+          || codesign --force --sign "$APP_SIGN_IDENTITY" --options runtime --timestamp=none "$bin_file"
+      fi
+    fi
+  done < <(find "$ENGINE_WORK/${ENGINE_ID}" -path '*.app/*' -prune -o -type f -print0)
+
+  while IFS= read -r -d '' inner_app; do
+    if codesign -d --entitlements :- "$inner_app" 2>/dev/null | grep -q "<key>"; then
+      codesign --force --sign "$APP_SIGN_IDENTITY" --options runtime --timestamp --preserve-metadata=entitlements "$inner_app" 2>/dev/null \
+        || codesign --force --sign "$APP_SIGN_IDENTITY" --options runtime --timestamp=none --preserve-metadata=entitlements "$inner_app"
+    else
+      codesign --force --sign "$APP_SIGN_IDENTITY" --options runtime --timestamp "$inner_app" 2>/dev/null \
+        || codesign --force --sign "$APP_SIGN_IDENTITY" --options runtime --timestamp=none "$inner_app"
+    fi
+  done < <(find "$ENGINE_WORK/${ENGINE_ID}" -type d -name '*.app' -print0)
+fi
+
 COPYFILE_DISABLE=1 tar -czf "$ENGINE_ARCHIVE" -C "$ENGINE_WORK" "$ENGINE_ID"
 
 ENGINE_SHA256="$(shasum -a 256 "$ENGINE_ARCHIVE" | awk '{print $1}')"
@@ -245,6 +271,9 @@ fi
 
 echo "[5/6] Signing DMG for Sparkle 2 and generating dist/appcast.xml..."
 SIGN_UPDATE_BIN="$(find "$REPO_ROOT/.build/artifacts" -type f -path "*/Sparkle/bin/sign_update" | head -n 1 || true)"
+if [[ -z "${NOTOVER_SPARKLE_KEY_FILE:-}" && -f "${HOME}/.config/notover/sparkle.key" ]]; then
+  NOTOVER_SPARKLE_KEY_FILE="${HOME}/.config/notover/sparkle.key"
+fi
 DMG_LEN_BYTES="$(stat -f%z "$DMG_PATH")"
 ED_SIG=""
 if [[ -n "$SIGN_UPDATE_BIN" && -x "$SIGN_UPDATE_BIN" ]]; then
