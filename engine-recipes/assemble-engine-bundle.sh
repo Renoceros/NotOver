@@ -234,9 +234,19 @@ if [[ "$ENGINE_ARCH" == "arm64ec" ]]; then
     fi
   done
 else
-  echo "[STEP 5] Building DXMT-enabled winemac.so & staging DXMT v0.80 (1-hop Direct3D 10/11 -> Metal 4)..."
+  echo "[STEP 5] Building DXMT-enabled winemac.so, patched winhttp.dll, & staging DXMT v0.80..."
   "$SCRIPT_DIR/build-winemac-dxmt.sh"
   cp -a "$CACHE_DIR/winemac-dxmt-11.21/winemac.so" "$STAGE_ROOT/wine/lib/wine/x86_64-unix/winemac.so"
+
+  "$SCRIPT_DIR/build-winhttp-osx64.sh"
+  WINHTTP_OSX_DIR="${NOTOVER_WINHTTP_OSX64_OUT:-$CACHE_DIR/winhttp-osx64-11.21}"
+  cp -a "$WINHTTP_OSX_DIR/x86_64-windows/winhttp.dll" "$STAGE_ROOT/wine/lib/wine/x86_64-windows/winhttp.dll"
+  cp -a "$WINHTTP_OSX_DIR/i386-windows/winhttp.dll" "$STAGE_ROOT/wine/lib/wine/i386-windows/winhttp.dll"
+
+  GST_MVK="$STAGE_ROOT/wine/lib/GStreamer.framework/Versions/1.0/lib/libMoltenVK.dylib"
+  if [[ -e "$GST_MVK" && ! -L "$GST_MVK" ]]; then
+    ln -sf ../../../../libMoltenVK.dylib "$GST_MVK"
+  fi
 
   mkdir -p "$STAGE_ROOT/graphics/dxmt" "$STAGE_ROOT/graphics/wined3d-stock/x86_64-windows" "$STAGE_ROOT/graphics/wined3d-stock/i386-windows"
   tar -xzf "$CACHE_DIR/$DXMT_ARCHIVE" -C "$STAGE_ROOT/graphics/dxmt" --strip-components=1

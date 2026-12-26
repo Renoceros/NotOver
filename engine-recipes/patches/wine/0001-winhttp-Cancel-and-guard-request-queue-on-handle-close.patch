@@ -1,0 +1,329 @@
+diff --git a/dlls/winhttp/net.c b/dlls/winhttp/net.c
+index fd35ca2..70a1358 100644
+--- a/dlls/winhttp/net.c
++++ b/dlls/winhttp/net.c
+@@ -672,7 +672,7 @@ void netconn_cancel_io( struct netconn *conn )
+ {
+     SOCKET socket = InterlockedExchange( (LONG *)&conn->socket, -1 );
+ 
+-    closesocket( socket );
++    if (socket != -1) closesocket( socket );
+ }
+ 
+ DWORD netconn_set_timeout( struct netconn *netconn, BOOL send, int value )
+diff --git a/dlls/winhttp/request.c b/dlls/winhttp/request.c
+index 7a9a490..59b1ef7 100644
+--- a/dlls/winhttp/request.c
++++ b/dlls/winhttp/request.c
+@@ -62,27 +62,6 @@ static BOOL end_of_data_stream( struct request *request )
+     return !request->read.size && request->data_stream->vtbl->end_of_data( request->data_stream, request );
+ }
+ 
+-static DWORD read_data_stream( struct request *request, char *buf, DWORD to_read, DWORD *read )
+-{
+-    DWORD ret = ERROR_SUCCESS, size = 0;
+-
+-    if (request->read.size < to_read)
+-        ret = request->data_stream->vtbl->fill_buffer( request->data_stream, request, &request->read );
+-    if (ret) return ret;
+-
+-    if (request->read.size)
+-    {
+-        size = min( to_read, request->read.size );
+-        memcpy( buf, request->read.buf + request->read.pos, size );
+-        request->read.size -= size;
+-        request->read.pos += size;
+-        request->content_read += size;
+-    }
+-
+-    *read = size;
+-    return ret;
+-}
+-
+ static DWORD drain_data_stream( struct request *request )
+ {
+     return request->data_stream->vtbl->drain_data( request->data_stream, request );
+@@ -549,6 +528,7 @@ void init_queue( struct queue *queue )
+     InitializeSRWLock( &queue->lock );
+     list_init( &queue->queued_tasks );
+     queue->callback_running = FALSE;
++    queue->cancelled = FALSE;
+ }
+ 
+ void stop_queue( struct queue *queue )
+@@ -604,7 +584,8 @@ static void CALLBACK task_callback( TP_CALLBACK_INSTANCE *instance, void *ctx )
+     task = get_next_task( queue, NULL );
+     while (task)
+     {
+-        task->callback( task, FALSE );
++        if (!queue_cancelled( queue ))
++            task->callback( task, FALSE );
+         /* Queue object may be freed by release_object() unless there is another task referencing it. */
+         next_task = get_next_task( queue, task );
+         release_object( task->obj );
+@@ -626,6 +607,12 @@ DWORD queue_task( struct queue *queue, TASK_CALLBACK task, struct task_header *t
+     addref_object( obj );
+ 
+     AcquireSRWLockExclusive( &queue->lock );
++    if (queue->cancelled)
++    {
++        ReleaseSRWLockExclusive( &queue->lock );
++        release_object( obj );
++        return ERROR_WINHTTP_OPERATION_CANCELLED;
++    }
+     list_add_tail( &queue->queued_tasks, &task_hdr->entry );
+     if (!(callback_running = queue->callback_running))
+     {
+@@ -651,11 +638,25 @@ BOOL task_needs_completion( struct task_header *task_hdr )
+     return !InterlockedExchange( &task_hdr->completion_sent, 1 );
+ }
+ 
++BOOL queue_cancelled( struct queue *queue )
++{
++    BOOL cancelled;
++
++    AcquireSRWLockExclusive( &queue->lock );
++    cancelled = queue->cancelled;
++    ReleaseSRWLockExclusive( &queue->lock );
++    return cancelled;
++}
++
+ BOOL cancel_queue( struct queue *queue )
+ {
+     struct task_header *task_hdr, *found;
+     BOOL cancelled = FALSE;
+ 
++    AcquireSRWLockExclusive( &queue->lock );
++    queue->cancelled = TRUE;
++    ReleaseSRWLockExclusive( &queue->lock );
++
+     while (1)
+     {
+         AcquireSRWLockExclusive( &queue->lock );
+@@ -2174,10 +2175,34 @@ done:
+ 
+ void close_connection( struct request *request )
+ {
+-    if (!request->netconn) return;
++    struct netconn *netconn;
+ 
+-    netconn_release( request->netconn );
++    AcquireSRWLockExclusive( &request->queue.lock );
++    netconn = request->netconn;
+     request->netconn = NULL;
++    ReleaseSRWLockExclusive( &request->queue.lock );
++
++    if (!netconn) return;
++
++    netconn_release( netconn );
++}
++
++void request_cancel_io( struct request *request )
++{
++    struct netconn *netconn;
++
++    cancel_queue( &request->queue );
++
++    AcquireSRWLockExclusive( &request->queue.lock );
++    netconn = request->netconn;
++    if (netconn) netconn_addref( netconn );
++    ReleaseSRWLockExclusive( &request->queue.lock );
++
++    if (netconn)
++    {
++        netconn_cancel_io( netconn );
++        netconn_release( netconn );
++    }
+ }
+ 
+ static DWORD add_host_header( struct request *request, DWORD modifier )
+@@ -2220,10 +2245,17 @@ static void finished_reading( struct request *request )
+     BOOL close = FALSE, close_request_headers = FALSE;
+     WCHAR connection[20];
+     DWORD size = sizeof(connection), size2 = size;
++    struct netconn *netconn;
+ 
+-    if (!request->netconn) return;
++    AcquireSRWLockExclusive( &request->queue.lock );
++    netconn = request->netconn;
++    request->netconn = NULL;
++    if (request->queue.cancelled) close = TRUE;
++    ReleaseSRWLockExclusive( &request->queue.lock );
+ 
+-    if (request->netconn->socket == -1) close = TRUE;
++    if (!netconn) return;
++
++    if (netconn->socket == -1) close = TRUE;
+     else if (request->hdr.disable_flags & WINHTTP_DISABLE_KEEP_ALIVE) close = TRUE;
+     else if (!query_headers( request, WINHTTP_QUERY_CONNECTION, NULL, connection, &size, NULL ) ||
+              !query_headers( request, WINHTTP_QUERY_PROXY_CONNECTION, NULL, connection, &size2, NULL ))
+@@ -2242,11 +2274,10 @@ static void finished_reading( struct request *request )
+     if (close || close_request_headers)
+     {
+         if (close_request_headers) send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_CLOSING_CONNECTION, 0, 0 );
+-        netconn_release( request->netconn );
++        netconn_release( netconn );
+         if (close_request_headers) send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_CONNECTION_CLOSED, 0, 0 );
+     }
+-    else cache_connection( request->netconn );
+-    request->netconn = NULL;
++    else cache_connection( netconn );
+ }
+ 
+ enum escape_flags
+@@ -3134,8 +3165,7 @@ static DWORD handle_redirect( struct request *request, DWORD status )
+                 goto end;
+             }
+ 
+-            netconn_release( request->netconn );
+-            request->netconn = NULL;
++            close_connection( request );
+             request->content_length = request->content_read = 0;
+             reset_data_stream( request );
+         }
+@@ -3494,20 +3524,67 @@ BOOL WINAPI WinHttpQueryDataAvailable( HINTERNET hrequest, LPDWORD available )
+     return !ret || ret == ERROR_IO_PENDING;
+ }
+ 
+-static DWORD read_data( struct request *request, char *buffer, DWORD size, DWORD *read, BOOL async )
++static DWORD read_data_guarded( struct request *request, char *buffer, DWORD size, DWORD *read, BOOL async,
++                                struct task_header *task_hdr )
+ {
+     DWORD bytes_read = 0, count, ret = ERROR_SUCCESS;
++    BOOL cancelled = FALSE;
+ 
+     while (size)
+     {
+-        if ((ret = read_data_stream( request, buffer + bytes_read, size, &count )) || !count) break;
+-        bytes_read += count;
+-        size -= count;
++        DWORD to_read = size;
++
++        if (request->read.size < to_read)
++            ret = request->data_stream->vtbl->fill_buffer( request->data_stream, request, &request->read );
++        if (task_hdr && queue_cancelled( &request->queue ))
++        {
++            cancelled = TRUE;
++            ret = ERROR_WINHTTP_OPERATION_CANCELLED;
++            break;
++        }
++        if (ret) break;
++
++        AcquireSRWLockExclusive( &request->queue.lock );
++        if (task_hdr && request->queue.cancelled)
++        {
++            ReleaseSRWLockExclusive( &request->queue.lock );
++            cancelled = TRUE;
++            ret = ERROR_WINHTTP_OPERATION_CANCELLED;
++            break;
++        }
++        if (request->read.size)
++        {
++            count = min( to_read, request->read.size );
++            memcpy( buffer + bytes_read, request->read.buf + request->read.pos, count );
++            request->read.size -= count;
++            request->read.pos += count;
++            request->content_read += count;
++            ReleaseSRWLockExclusive( &request->queue.lock );
++            bytes_read += count;
++            size -= count;
++        }
++        else
++        {
++            ReleaseSRWLockExclusive( &request->queue.lock );
++            break;
++        }
++    }
++
++    if (cancelled)
++    {
++        TRACE( "cancelled read on request %p\n", request );
++        return ret;
+     }
+ 
+     TRACE( "%lu bytes read\n", bytes_read );
+     if (end_of_data_stream( request )) finished_reading( request );
+-    if (async)
++    if (!ret && read)
++    {
++        AcquireSRWLockExclusive( &request->queue.lock );
++        if (!task_hdr || !request->queue.cancelled) *read = bytes_read;
++        ReleaseSRWLockExclusive( &request->queue.lock );
++    }
++    if (async && (!task_hdr || task_needs_completion( task_hdr )))
+     {
+         if (!ret) send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_READ_COMPLETE, buffer, bytes_read );
+         else
+@@ -3519,10 +3596,14 @@ static DWORD read_data( struct request *request, char *buffer, DWORD size, DWORD
+         }
+     }
+ 
+-    if (!ret && read) *read = bytes_read;
+     return ret;
+ }
+ 
++static DWORD read_data( struct request *request, char *buffer, DWORD size, DWORD *read, BOOL async )
++{
++    return read_data_guarded( request, buffer, size, read, async, NULL );
++}
++
+ static void task_read_data( void *ctx, BOOL abort )
+ {
+     struct read_data *r = ctx;
+@@ -3531,7 +3612,7 @@ static void task_read_data( void *ctx, BOOL abort )
+     if (abort) return;
+ 
+     TRACE("running %p\n", ctx);
+-    read_data( request, r->buffer, r->to_read, r->read, TRUE );
++    read_data_guarded( request, r->buffer, r->to_read, r->read, TRUE, &r->task_hdr );
+ }
+ 
+ /***********************************************************************
+diff --git a/dlls/winhttp/session.c b/dlls/winhttp/session.c
+index dba1853..f5b57b6 100644
+--- a/dlls/winhttp/session.c
++++ b/dlls/winhttp/session.c
+@@ -734,6 +734,11 @@ end:
+     return hconnect;
+ }
+ 
++static void request_handle_closing( struct object_header *hdr )
++{
++    request_cancel_io( (struct request *)hdr );
++}
++
+ static void request_destroy( struct object_header *hdr )
+ {
+     struct request *request = (struct request *)hdr;
+@@ -1436,7 +1441,7 @@ static BOOL request_set_option( struct object_header *hdr, DWORD option, void *b
+ 
+ static const struct object_vtbl request_vtbl =
+ {
+-    NULL,
++    request_handle_closing,
+     request_destroy,
+     request_query_option,
+     request_set_option
+diff --git a/dlls/winhttp/winhttp_private.h b/dlls/winhttp/winhttp_private.h
+index 61601c7..97cead8 100644
+--- a/dlls/winhttp/winhttp_private.h
++++ b/dlls/winhttp/winhttp_private.h
+@@ -165,6 +165,7 @@ struct queue
+     SRWLOCK lock;
+     struct list queued_tasks;
+     BOOL callback_running;
++    BOOL cancelled;
+ };
+ 
+ enum request_flags
+@@ -426,8 +427,10 @@ BOOL free_handle( HINTERNET );
+ 
+ void send_callback( struct object_header *, DWORD, LPVOID, DWORD );
+ void close_connection( struct request * );
++void request_cancel_io( struct request * );
+ void init_queue( struct queue * );
+ BOOL cancel_queue( struct queue * );
++BOOL queue_cancelled( struct queue * );
+ void stop_queue( struct queue * );
+ DWORD queue_task( struct queue *, TASK_CALLBACK, struct task_header *, struct object_header * );
+ BOOL task_needs_completion( struct task_header * );

@@ -282,6 +282,18 @@ public struct EngineCatalogDownloader: Sendable {
             winBuiltinDir.appendingPathComponent("libwow64fex.dll"),
             to: system32URL.appendingPathComponent("libwow64fex.dll")
         )
+        try syncBuiltinOrClear(
+            winBuiltinDir.appendingPathComponent("winhttp.dll"),
+            to: system32URL.appendingPathComponent("winhttp.dll")
+        )
+        if fm.fileExists(atPath: syswow64URL.path) {
+            let winBuiltin32Dir = resolved.rootURL
+                .appendingPathComponent("wine/lib/wine/i386-windows", isDirectory: true)
+            try syncBuiltinOrClear(
+                winBuiltin32Dir.appendingPathComponent("winhttp.dll"),
+                to: syswow64URL.appendingPathComponent("winhttp.dll")
+            )
+        }
 
         if let dxmtDir = resolved.dxmtDllDirURL {
             let winemetalSub = engine.translationProfile == .arm64ecFex ? "aarch64-windows" : "x86_64-windows"
