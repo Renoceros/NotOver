@@ -117,14 +117,21 @@ echo "[BUILD 11/12] Compiling kuser_shared_data_smoke.exe (PE32+ x86_64 0x7ffe00
   -o "$PROBES_OUT_DIR/kuser_shared_data_smoke.exe"
 "$STRIP_BIN" "$PROBES_OUT_DIR/kuser_shared_data_smoke.exe"
 
-echo "[BUILD 12/12] Compiling suspend_spinloop_smoke.exe (PE32+ x86_64 backward CondJump suspend probe)..."
+echo "[BUILD 12/13] Compiling suspend_spinloop_smoke.exe (PE32+ x86_64 backward CondJump suspend probe)..."
 "$CC_X64" "${COMMON_CFLAGS[@]}" \
   "$PROBES_SRC_DIR/suspend_spinloop_smoke.c" \
   -o "$PROBES_OUT_DIR/suspend_spinloop_smoke.exe"
 "$STRIP_BIN" "$PROBES_OUT_DIR/suspend_spinloop_smoke.exe"
 
+echo "[BUILD 13/13] Compiling winhttp_cancel_smoke.exe (PE32+ x86_64 async WinHttpReadData+CloseHandle probe)..."
+"$CC_X64" "${COMMON_CFLAGS[@]}" \
+  "$PROBES_SRC_DIR/winhttp_cancel_smoke.c" \
+  -lwinhttp -lws2_32 \
+  -o "$PROBES_OUT_DIR/winhttp_cancel_smoke.exe"
+"$STRIP_BIN" "$PROBES_OUT_DIR/winhttp_cancel_smoke.exe"
+
 echo "[VERIFY] Inspecting compiled PE probe headers and SHA-256 digests..."
-for exe in pe_exit64.exe pe_exit32.exe d3d9_smoke.exe d3d9_smoke32.exe opengl_smoke.exe d3d11_smoke.exe d3d12_smoke.exe mfplat_gc_smoke.exe wow64_seh_smoke32.exe notover_test.exe kuser_shared_data_smoke.exe suspend_spinloop_smoke.exe; do
+for exe in pe_exit64.exe pe_exit32.exe d3d9_smoke.exe d3d9_smoke32.exe opengl_smoke.exe d3d11_smoke.exe d3d12_smoke.exe mfplat_gc_smoke.exe wow64_seh_smoke32.exe notover_test.exe kuser_shared_data_smoke.exe suspend_spinloop_smoke.exe winhttp_cancel_smoke.exe; do
   full="$PROBES_OUT_DIR/$exe"
   if [[ ! -f "$full" ]]; then
     echo "[FAIL] Missing output binary: $full" >&2

@@ -209,6 +209,16 @@ if [[ -f "$PROBES_DIR/suspend_spinloop_smoke.exe" ]]; then
   SUSPEND_SPIN_MS="$LAST_PROBE_MS"
 fi
 
+WINHTTP_CANCEL_MS="skipped"
+if [[ -f "$PROBES_DIR/winhttp_cancel_smoke.exe" ]]; then
+  run_probe "1d/9 winhttp_cancel_smoke.exe (x86_64 Async WinHttpReadData+WinHttpCloseHandle)" \
+    "G:\\winhttp_cancel_smoke.exe" \
+    "[PASS] winhttp_cancel_smoke" \
+    "$LOGS_DIR/winhttp_cancel_smoke.log" \
+    WINEDLLOVERRIDES="mscoree,mshtml="
+  WINHTTP_CANCEL_MS="$LAST_PROBE_MS"
+fi
+
 PE32_MS="skipped"
 WOW64_SEH_MS="skipped"
 if [[ "$SUPPORTS_WOW64_32" -eq 1 ]]; then
@@ -341,6 +351,7 @@ printf "  %-42s %8s ms\n" "APFS CoW Bottle Clone (cp -cR):" "$CLONE_MS"
 printf "  %-42s %8s ms\n" "1. pe_exit64.exe (cold wineserver boot):" "$PE64_MS"
 printf "  %-42s %8s ms\n" "1b. kuser_shared_data_smoke.exe:" "$KUSER_MS"
 printf "  %-42s %8s ms\n" "1c. suspend_spinloop_smoke.exe:" "$SUSPEND_SPIN_MS"
+printf "  %-42s %8s ms\n" "1d. winhttp_cancel_smoke.exe:" "$WINHTTP_CANCEL_MS"
 printf "  %-42s %8s ms\n" "2. pe_exit32.exe (WoW64 warm prefix):" "$PE32_MS"
 printf "  %-42s %8s ms\n" "3. d3d9_smoke.exe (DXVK + KosmicKrisp):" "$D3D9_MS"
 printf "  %-42s %8s ms\n" "4. d3d9_smoke32.exe (WoW64 i386 DXVK):" "$D3D9_32_MS"

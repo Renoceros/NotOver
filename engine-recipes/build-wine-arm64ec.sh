@@ -122,6 +122,11 @@ if [[ ! -f "$WINE_SRC/.notover-patched" ]]; then
   if [[ -f "$SCRIPT_DIR/patches/wine-11.23-highmem-no-4k.patch" ]]; then
     git -C "$WINE_SRC" apply "$SCRIPT_DIR/patches/wine-11.23-highmem-no-4k.patch"
   fi
+  for p in "$SCRIPT_DIR/patches/wine/"*.patch; do
+    if [[ -f "$p" ]]; then
+      git -C "$WINE_SRC" apply "$p"
+    fi
+  done
   touch "$WINE_SRC/.notover-patched"
 fi
 
