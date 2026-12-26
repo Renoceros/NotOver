@@ -219,159 +219,151 @@ private struct GameGridCard: View {
             ZStack(alignment: .topTrailing) {
                 Button(action: onOpenDetail) {
                     GameArtworkBanner(game: game, cornerRadius: 0, iconSize: 72)
-                        .frame(height: 138)
+                        .frame(height: 132)
                         .frame(maxWidth: .infinity)
-                        .overlay(alignment: .bottomLeading) {
-                            LinearGradient(
-                                colors: [.clear, Color.black.opacity(0.38)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .frame(height: 44)
-                        }
+                        .clipped()
                 }
                 .buttonStyle(.plain)
 
-                VStack(alignment: .trailing) {
-                    HStack(spacing: 6) {
-                        if isRunning && !isStopping {
-                            Text("Active")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.green.opacity(0.88), in: Capsule())
-                                .foregroundStyle(.white)
-                        }
+                HStack(spacing: 6) {
+                    if isRunning && !isStopping {
+                        Text("Active")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.green.opacity(0.9), in: Capsule())
+                            .foregroundStyle(.white)
+                    } else if isStopping {
+                        Text("Stopping")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.orange.opacity(0.9), in: Capsule())
+                            .foregroundStyle(.white)
+                    }
 
-                        Menu {
+                    Menu {
+                        Button {
+                            onOpenDetail()
+                        } label: {
+                            Label("Open Details", systemImage: "info.circle")
+                        }
+                        Button {
+                            onEditGame()
+                        } label: {
+                            Label("Edit Title, Icon & Launch...", systemImage: "pencil")
+                        }
+                        if advancedMode {
                             Button {
-                                onOpenDetail()
+                                onOpenBottleSettings()
                             } label: {
-                                Label("Open Details", systemImage: "info.circle")
-                            }
-                            Button {
-                                onEditGame()
-                            } label: {
-                                Label("Edit Title, Icon & Launch...", systemImage: "pencil")
-                            }
-                            if advancedMode {
-                                Button {
-                                    onOpenBottleSettings()
-                                } label: {
-                                    Label("Display & Bottle Settings...", systemImage: "slider.horizontal.3")
-                                }
-                                .disabled(isRunning)
-                            }
-                            Button {
-                                onExportRecipe()
-                            } label: {
-                                Label("Share / Export .notover...", systemImage: "square.and.arrow.up")
-                            }
-                            Button {
-                                onExportApp()
-                            } label: {
-                                Label("Export .app Shortcut...", systemImage: "arrow.up.forward.app")
-                            }
-                            if advancedMode {
-                                Button(role: .destructive) {
-                                    onForceKillBottle()
-                                } label: {
-                                    Label("Force Kill Wine Processes", systemImage: "xmark.octagon")
-                                }
-                            }
-                            Divider()
-                            Button(role: .destructive) {
-                                onDelete()
-                            } label: {
-                                Label("Remove Game...", systemImage: "trash")
+                                Label("Display & Bottle Settings...", systemImage: "slider.horizontal.3")
                             }
                             .disabled(isRunning)
+                        }
+                        Button {
+                            onExportRecipe()
                         } label: {
-                            Image(systemName: "ellipsis.circle.fill")
-                                .font(.title3)
-                                .symbolRenderingMode(.palette)
-                                .foregroundStyle(.white, Color.black.opacity(0.45))
+                            Label("Share / Export .notover...", systemImage: "square.and.arrow.up")
                         }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .help("Game actions, customization, and sharing")
-                    }
-
-                    Spacer()
-
-                    Button(action: onToggleRun) {
-                        if isStopping {
-                            HStack(spacing: 5) {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                Text("Shutting down...")
+                        Button {
+                            onExportApp()
+                        } label: {
+                            Label("Export .app Shortcut...", systemImage: "arrow.up.forward.app")
+                        }
+                        if advancedMode {
+                            Button(role: .destructive) {
+                                onForceKillBottle()
+                            } label: {
+                                Label("Force Kill Wine Processes", systemImage: "xmark.octagon")
                             }
-                            .font(.caption.weight(.semibold))
-                        } else {
-                            Label(isRunning ? "Stop" : "Play", systemImage: isRunning ? "stop.fill" : "play.fill")
-                                .font(.caption.weight(.semibold))
                         }
+                        Divider()
+                        Button(role: .destructive) {
+                            onDelete()
+                        } label: {
+                            Label("Remove Game...", systemImage: "trash")
+                        }
+                        .disabled(isRunning)
+                    } label: {
+                        Image(systemName: "ellipsis.circle.fill")
+                            .font(.title3)
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, Color.black.opacity(0.45))
                     }
-                    .controlSize(.small)
-                    .buttonStyle(.glassProminent)
-                    .tint(isStopping ? .orange : (isRunning ? .red : .accentColor))
-                    .disabled(isStopping || (!isRunning && !canLaunch))
-                    .opacity(isHovered || isRunning || isStopping ? 1 : 0.92)
-                    .contentShape(Capsule())
-                    .help(isStopping ? "Shutting down bottle and reaping Wine processes..." : (isRunning ? "Stop \(game.title) and reap Wine processes" : "Launch \(game.title)"))
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Game actions, customization, and sharing")
                 }
                 .padding(10)
                 .zIndex(2)
             }
-            .frame(height: 138)
+            .frame(height: 132)
+            .clipped()
 
-            Button(action: onOpenDetail) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(game.title)
-                        .font(.headline)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(game.title)
+            HStack(alignment: .center, spacing: 10) {
+                Button(action: onOpenDetail) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(game.title)
+                            .font(.headline)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(game.title)
 
-                    HStack(spacing: 6) {
-                        Text(
-                            advancedMode
-                                ? game.graphicsRoute.backend.shortDisplayName
-                                : (isStopping ? "Stopping..." : (isRunning ? "Running" : "Ready"))
-                        )
-                        .font(.caption)
-                        .foregroundStyle(isStopping ? .orange : (isRunning && !advancedMode ? .green : .secondary))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                        HStack(spacing: 6) {
+                            Text(
+                                advancedMode
+                                    ? game.graphicsRoute.backend.shortDisplayName
+                                    : (isStopping ? "Stopping..." : (isRunning ? "Running" : "Ready"))
+                            )
+                            .font(.caption)
+                            .foregroundStyle(isStopping ? .orange : (isRunning && !advancedMode ? .green : .secondary))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
 
-                        Spacer(minLength: 4)
-
-                        if advancedMode && isRetinaHiDPI {
-                            Text("Retina 2x")
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.accentColor.opacity(0.14), in: Capsule())
-                                .foregroundStyle(Color.accentColor)
-                                .fixedSize()
-                        } else if game.latestBenchmark?.status == .verifiedGold {
-                            Text("Verified")
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.green.opacity(0.14), in: Capsule())
-                                .foregroundStyle(.green)
-                                .fixedSize()
+                            if advancedMode && isRetinaHiDPI {
+                                Text("Retina")
+                                    .font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                    .foregroundStyle(Color.accentColor)
+                                    .fixedSize()
+                            } else if game.latestBenchmark?.status == .verifiedGold {
+                                Text("Verified")
+                                    .font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.green.opacity(0.14), in: Capsule())
+                                    .foregroundStyle(.green)
+                                    .fixedSize()
+                            }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+
+                Button(action: onToggleRun) {
+                    if isStopping {
+                        ProgressView()
+                            .controlSize(.mini)
+                    } else {
+                        Label(isRunning ? "Stop" : "Play", systemImage: isRunning ? "stop.fill" : "play.fill")
+                            .font(.caption.weight(.semibold))
+                    }
+                }
+                .controlSize(.small)
+                .buttonStyle(.borderedProminent)
+                .tint(isStopping ? .orange : (isRunning ? .red : .accentColor))
+                .disabled(isStopping || (!isRunning && !canLaunch))
+                .fixedSize()
+                .help(isStopping ? "Shutting down bottle and reaping Wine processes..." : (isRunning ? "Stop \(game.title) and reap Wine processes" : "Launch \(game.title)"))
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
         }
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

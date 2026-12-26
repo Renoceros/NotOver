@@ -56,15 +56,25 @@ struct DiagnosticsView: View {
 
                         Spacer()
 
+                        let isStopping = store.stoppingGameIds.contains(game.gameId)
                         Button(role: .destructive) {
                             store.stopGame(game)
                         } label: {
-                            Label("Stop & Reap", systemImage: "stop.fill")
+                            if isStopping {
+                                HStack(spacing: 5) {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                    Text("Stopping...")
+                                }
+                            } else {
+                                Label("Stop & Reap", systemImage: "stop.fill")
+                            }
                         }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
-                        .tint(.red)
-                        .help("Terminate \(game.title) and reap wineserver processes")
+                        .tint(isStopping ? .orange : .red)
+                        .disabled(isStopping)
+                        .help(isStopping ? "Shutting down bottle and reaping Wine processes..." : "Terminate \(game.title) and reap wineserver processes")
                     }
                 }
             }

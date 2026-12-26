@@ -6,7 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Sparkle 2 Auto-Updates & Apple Notarization Pipeline (`Package.swift`, `NotOverApp`, `scripts/`):**
+  - Added Sparkle 2 (`2.11.1`, `https://github.com/sparkle-project/Sparkle`) via SwiftPM and `UpdateController` (`@MainActor @Observable` wrapper around `SPUStandardUpdaterController` safely disabled when running outside `.app` bundles).
+  - Exposed **Check for Updates...** in the macOS application menu (`CommandGroup(after: .appInfo)`) and a **Software Updates** section inside `NotOverSettingsView` (`Cmd+,`).
+  - Added `scripts/sign-notover-app.sh` to sign `Sparkle.framework` helpers (`Downloader.xpc`, `Installer.xpc`, `Updater.app`, `Autoupdate` preserving its identifier entitlement) inside-out before signing `notover` and `NotOver.app` with Hardened Runtime, wired `SUFeedURL` + `SUPublicEDKey` into `scripts/bundle-app.sh`, and added `xcrun notarytool` + `xcrun stapler` + EdDSA `appcast.xml` generation (`sign_update`) to `scripts/package-dist.sh`.
+
 ### Fixed
+- **Games Library Card Layout & Console Picker Overlap (`GamesLibraryView`, `LiveConsoleDrawer`, `DiagnosticsView`):**
+  - Moved the **Play / Stop** button cleanly into the card metadata footer so it no longer overlaps centered game artwork on narrow library cards, added an explicit **Stopping** badge, removed the segmented source picker's `maxWidth: 260` clip so **Stderr** is never truncated by **Filter logs...**, and added `stoppingGameIds` progress state to `DiagnosticsView`.
 - **Wine `winhttp` Async `WinHttpCloseHandle` Use-After-Free Crash Across `arm64ec-fex` & `osx64` (`engine-recipes/`, `EngineCatalogDownloader`, `wine-11.23-arm64ec-fex-r1`, `wine-11.21-osx64-r1`):**
   - Root-caused both identical `GenshinImpact.exe` `[CRIWARE] Vip` mid-mission crashes (`ucrtbase!memcpy` write access violation at `0x2000` bytes inside `winhttp!WinHttpReadData` -> `task_read_data` -> `task_callback`): `request_vtbl.handle_closing` was `NULL`, `queue_task`/`cancel_queue` did not prevent queued or in-flight `task_read_data` from writing into caller-freed buffers after `WinHttpCloseHandle`, and `netconn_cancel_io` lacked a `-1` socket guard.
   - Added `engine-recipes/patches/wine/0001-winhttp-Cancel-and-guard-request-queue-on-handle-close.patch`, wired it into `engine-recipes/build-wine-arm64ec.sh` and `engine-recipes/build-winhttp-osx64.sh` (`assemble-engine-bundle.sh`), deduplicated `GStreamer.framework` `libMoltenVK.dylib` in `--arch osx64`, and updated `EngineCatalogDownloader.stageEngineRuntimeDLLs` to sync `winhttp.dll` across engine switches.

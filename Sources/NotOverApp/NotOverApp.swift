@@ -6,6 +6,7 @@ import NotOverModels
 @main
 struct NotOverApplication: App {
     @State private var store = AppStore()
+    @State private var updater = UpdateController()
 
     var body: some Scene {
         WindowGroup("NotOver") {
@@ -23,6 +24,12 @@ struct NotOverApplication: App {
                 }
         }
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates...") {
+                    updater.checkForUpdates()
+                }
+                .disabled(!updater.canCheckForUpdates)
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Refresh Catalog & Engines") {
                     Task { await store.reloadAll() }
@@ -32,21 +39,46 @@ struct NotOverApplication: App {
         }
 
         Settings {
-            NotOverSettingsView()
+            NotOverSettingsView(updater: updater)
         }
     }
 }
 
 struct NotOverSettingsView: View {
     @AppStorage("notover.advancedMode") private var advancedMode = false
+    @Bindable var updater: UpdateController
 
     var body: some View {
         Form {
-            Section {
+            Section("Interface") {
                 Toggle("Advanced Mode", isOn: $advancedMode)
                 Text("Show Bottles & Engines, Console & Tools, PE inspection, ShaderVault, DXMT/ICD/MetalFX controls, and live runtime telemetry.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            Section("Software Updates") {
+                Toggle("Automatically check for updates", isOn: $updater.automaticallyChecksForUpdates)
+                    .disabled(!updater.isConfigured)
+
+                HStack {
+                    Button("Check for Updates Now") {
+                        updater.checkForUpdates()
+                    }
+                    .disabled(!updater.canCheckForUpdates)
+
+                    Spacer()
+
+                    if !updater.isConfigured {
+                        Text("Requires packaged NotOver.app")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if let checkedAt = updater.lastUpdateCheckDate {
+                        Text("Checked \(checkedAt, style: .relative) ago")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         }
         .formStyle(.grouped)

@@ -20,7 +20,7 @@
 | Host Swift 6 Source | `Package.swift`, `Sources/*/*.swift`, `Tests/*/*.swift` | PR + `scripts/verify.sh` + CI Gates 1–4 |
 | JSON & Entitlement Contracts | `contracts/*.schema.json`, `contracts/entitlements.RuntimeHost.plist` | Schema version bump + Gate 1 check |
 | Engine Build Recipes & Probes | `engine-recipes/*.sh`, `engine-recipes/patches/*.patch`, `engine-recipes/probes/*.c`, `engine-recipes/steam-shim/*` | Commit-pinned upstream SHAs + `run-rung0-smoke.sh` |
-| Packaging & Verification Scripts | `scripts/verify.sh`, `scripts/bundle-app.sh`, `scripts/package-dist.sh` | Code review + distribution verification |
+| Packaging & Verification Scripts | `scripts/verify.sh`, `scripts/bundle-app.sh`, `scripts/sign-notover-app.sh`, `scripts/package-dist.sh` | Code review + distribution verification |
 | Engineering Documentation | `documentation/01_SRS.md`..`08_DECISION_LOG.md`, `documentation/ENGINE_BUILD_SPEC.md`, `documentation/GIT_AND_SDLC.md`, `README.md`, `CHANGELOG.md`, `TASKS.md` | SW-STE100 + Zero-Emoji gate |
 | Excluded Binary Artifacts | `.build/`, `build/`, `dist/`, `.toolchains/`, `temp/`, Engine tarballs, Wine bottles, Shader caches | Ignored via `.gitignore`; released only as hashed GitHub assets |
 

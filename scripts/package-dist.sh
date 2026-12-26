@@ -15,16 +15,48 @@ if [[ -z "${DEVELOPER_DIR:-}" && -d "/Applications/Xcode.app/Contents/Developer"
   export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 fi
 
-APP_VERSION="${1:-0.3.0-m1}"
-APP_BUILD="${2:-4}"
+APP_VERSION="${1:-0.5.0}"
+APP_BUILD="${2:-10}"
 ENGINE_ID="${NOTOVER_ENGINE_ID:-wine-11.23-arm64ec-fex-r1}"
 ENGINE_SRC="${HOME}/Library/Application Support/NotOver/Engines/${ENGINE_ID}"
 DIST_DIR="${REPO_ROOT}/dist"
 STAGE_DIR="${DIST_DIR}/staging"
 DMG_PATH="${DIST_DIR}/NotOver-${APP_VERSION}.dmg"
 PKG_PATH="${DIST_DIR}/NotOver-${APP_VERSION}.pkg"
+APPCAST_PATH="${DIST_DIR}/appcast.xml"
 ENGINE_ARCHIVE="${DIST_DIR}/${ENGINE_ID}.tar.gz"
 CATALOG_JSON="${DIST_DIR}/engine-catalog.json"
+
+NOTARY_AUTH_ARGS=()
+if [[ "${NOTOVER_SKIP_NOTARIZATION:-0}" != "1" ]]; then
+  if [[ -n "${NOTOVER_NOTARY_PROFILE:-}" ]]; then
+    NOTARY_AUTH_ARGS=(--keychain-profile "$NOTOVER_NOTARY_PROFILE")
+  elif xcrun notarytool history --keychain-profile "notover-notary" >/dev/null 2>&1; then
+    NOTARY_AUTH_ARGS=(--keychain-profile "notover-notary")
+  elif [[ -n "${NOTOVER_APPLE_API_KEY:-}" && -n "${NOTOVER_APPLE_API_KEY_ID:-}" && -n "${NOTOVER_APPLE_API_ISSUER:-}" ]]; then
+    NOTARY_AUTH_ARGS=(--key "$NOTOVER_APPLE_API_KEY" --key-id "$NOTOVER_APPLE_API_KEY_ID" --issuer "$NOTOVER_APPLE_API_ISSUER")
+  elif [[ -n "${NOTOVER_APPLE_ID:-}" && -n "${NOTOVER_TEAM_ID:-}" && -n "${NOTOVER_APPLE_APP_PASSWORD:-}" ]]; then
+    NOTARY_AUTH_ARGS=(--apple-id "$NOTOVER_APPLE_ID" --team-id "$NOTOVER_TEAM_ID" --password "$NOTOVER_APPLE_APP_PASSWORD")
+  fi
+fi
+
+notarize_and_staple() {
+  local artifact="$1"
+  local kind="$2"
+  if [[ "$APP_SIGN_IDENTITY" == "-" ]]; then
+    return 0
+  fi
+  if [[ ${#NOTARY_AUTH_ARGS[@]} -eq 0 ]]; then
+    return 0
+  fi
+  echo "[NOTARY] Submitting $(basename "$artifact") to Apple Notary Service..."
+  xcrun notarytool submit "$artifact" "${NOTARY_AUTH_ARGS[@]}" --wait
+  if [[ "$kind" != "zip" ]]; then
+    echo "[NOTARY] Stapling ticket to $(basename "$artifact")..."
+    xcrun stapler staple "$artifact"
+    xcrun stapler validate "$artifact"
+  fi
+}
 
 APP_SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -n 1 || true)"
 if [[ -z "$APP_SIGN_IDENTITY" ]]; then
@@ -44,10 +76,10 @@ fi
 rm -rf "$DIST_DIR"
 mkdir -p "$DIST_DIR" "$STAGE_DIR"
 
-echo "[1/5] Building release NotOver.app (${APP_VERSION} (${APP_BUILD}))..."
+echo "[1/6] Building release NotOver.app (${APP_VERSION} (${APP_BUILD}))..."
 NOTOVER_SIGN_IDENTITY="$APP_SIGN_IDENTITY" "$REPO_ROOT/scripts/bundle-app.sh" "$APP_VERSION" "$APP_BUILD"
 
-echo "[2/5] Packaging portable FOSS engine archive (${ENGINE_ID})..."
+echo "[2/6] Packaging portable FOSS engine archive (${ENGINE_ID})..."
 ENGINE_WORK="${STAGE_DIR}/engine-work"
 mkdir -p "$ENGINE_WORK"
 # Copy engine excluding machine-specific template-prefix (recreated cleanly per-user at runtime)
@@ -89,7 +121,7 @@ with open(out_path, "w", encoding="utf-8") as f:
     f.write("\n")
 PY
 
-echo "[3/5] Preparing self-contained NotOver.app and signed DMG..."
+echo "[3/6] Preparing self-contained NotOver.app, notarizing, and building DMG..."
 DIST_APP="${STAGE_DIR}/NotOver.app"
 cp -R "$REPO_ROOT/build/NotOver.app" "$DIST_APP"
 mkdir -p "$DIST_APP/Contents/Resources/Engines"
@@ -97,25 +129,20 @@ cp "$ENGINE_ARCHIVE" "$DIST_APP/Contents/Resources/Engines/${ENGINE_ID}.tar.gz"
 find "$DIST_APP" -name '._*' -delete
 xattr -cr "$DIST_APP" || true
 
-if [[ "$APP_SIGN_IDENTITY" == "-" ]]; then
-  codesign --force --sign - --options runtime --timestamp=none \
-    --entitlements "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist" \
-    "$DIST_APP/Contents/MacOS/notover"
-  codesign --force --sign - --options runtime --timestamp=none \
-    --entitlements "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist" \
-    "$DIST_APP"
-else
-  for target in "$DIST_APP/Contents/MacOS/notover" "$DIST_APP"; do
-    if ! codesign --force --sign "$APP_SIGN_IDENTITY" --options runtime --timestamp \
-        --entitlements "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist" \
-        "$target" 2>/dev/null; then
-      echo "[WARN] Apple TSA timestamp unavailable for $(basename "$target"); signing with --timestamp=none."
-      codesign --force --sign "$APP_SIGN_IDENTITY" --options runtime --timestamp=none \
-        --entitlements "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist" \
-        "$target"
-    fi
-  done
-  codesign --verify --deep --strict "$DIST_APP"
+"$REPO_ROOT/scripts/sign-notover-app.sh" "$DIST_APP" "$APP_SIGN_IDENTITY" "$REPO_ROOT/contracts/entitlements.RuntimeHost.plist"
+
+if [[ "$APP_SIGN_IDENTITY" != "-" && ${#NOTARY_AUTH_ARGS[@]} -gt 0 ]]; then
+  NOTARY_APP_ZIP="${STAGE_DIR}/NotOver-app-notary.zip"
+  ditto -c -k --keepParent "$DIST_APP" "$NOTARY_APP_ZIP"
+  notarize_and_staple "$NOTARY_APP_ZIP" "zip"
+  rm -f "$NOTARY_APP_ZIP"
+  xcrun stapler staple "$DIST_APP"
+  xcrun stapler validate "$DIST_APP"
+  spctl --assess -vvv --type exec "$DIST_APP" 2>&1 || true
+elif [[ "$APP_SIGN_IDENTITY" != "-" && "${NOTOVER_SKIP_NOTARIZATION:-0}" != "1" ]]; then
+  echo "[WARN] No Apple Notary credentials configured (set NOTOVER_NOTARY_PROFILE=notover-notary"
+  echo "       via 'xcrun notarytool store-credentials notover-notary ...' or App Store Connect API key env vars)."
+  echo "       Skipping live Apple notarization submission for this local build."
 fi
 
 DMG_STAGE="${STAGE_DIR}/dmg-root"
@@ -133,12 +160,11 @@ Requirements:
 
 Install & Run:
 1. Drag NotOver.app into Applications.
-2. Open NotOver from Applications. On first launch, macOS may ask to confirm opening
-   an app not yet notarized by Apple (System Settings -> Privacy & Security -> Open Anyway).
+2. Open NotOver from Applications (Developer ID signed; if built locally without Apple notarization, click Open Anyway in System Settings -> Privacy & Security).
 3. On first launch, NotOver automatically extracts its bundled Wine engine
    (${ENGINE_ID}) into ~/Library/Application Support/NotOver/Engines/.
 4. Add a Windows .exe, queue multi-setup installers (Base + DLC), or import a .notover bundle.
-5. Open Settings (Cmd+,) -> Advanced Mode if you need Bottle, Engine, DXMT, or test.exe diagnostics.
+5. Check NotOver -> Check for Updates... (Sparkle 2) or open Settings (Cmd+,) -> Advanced Mode for Bottle, Engine, DXMT, and test.exe diagnostics.
 EOF
 
 hdiutil create \
@@ -153,9 +179,10 @@ if [[ "$APP_SIGN_IDENTITY" != "-" ]]; then
     codesign --force --sign "$APP_SIGN_IDENTITY" --timestamp=none "$DMG_PATH"
   fi
   codesign --verify --verbose=2 "$DMG_PATH" 2>&1 || true
+  notarize_and_staple "$DMG_PATH" "dmg"
 fi
 
-echo "[4/5] Building macOS installer package (.pkg)..."
+echo "[4/6] Building macOS installer package (.pkg)..."
 PKG_PAYLOAD="${STAGE_DIR}/pkg-root"
 PKG_SCRIPTS="${STAGE_DIR}/pkg-scripts"
 PKG_COMP_OUT="${STAGE_DIR}/NotOverComponent.pkg"
@@ -207,6 +234,7 @@ if [[ -n "$INSTALLER_SIGN_IDENTITY" ]]; then
     --package "$PKG_COMP_OUT" \
     --sign "$INSTALLER_SIGN_IDENTITY" \
     "$PKG_PATH" >/dev/null
+  notarize_and_staple "$PKG_PATH" "pkg"
 else
   echo "[WARN] No 'Developer ID Installer' certificate in keychain; building .pkg without installer wrapper signature."
   echo "       (NotOver.app inside is still signed with '${APP_SIGN_IDENTITY}'; DMG is recommended until a Developer ID Installer cert is created.)"
@@ -215,7 +243,49 @@ else
     "$PKG_PATH" >/dev/null
 fi
 
-echo "[5/5] Exporting hyp.notover if HoyoPlay profile and installer exist..."
+echo "[5/6] Signing DMG for Sparkle 2 and generating dist/appcast.xml..."
+SIGN_UPDATE_BIN="$(find "$REPO_ROOT/.build/artifacts" -type f -path "*/Sparkle/bin/sign_update" | head -n 1 || true)"
+DMG_LEN_BYTES="$(stat -f%z "$DMG_PATH")"
+ED_SIG=""
+if [[ -n "$SIGN_UPDATE_BIN" && -x "$SIGN_UPDATE_BIN" ]]; then
+  if [[ -n "${NOTOVER_SPARKLE_KEY_FILE:-}" && -f "${NOTOVER_SPARKLE_KEY_FILE}" ]]; then
+    ED_SIG="$("$SIGN_UPDATE_BIN" --ed-key-file "$NOTOVER_SPARKLE_KEY_FILE" -p "$DMG_PATH" 2>/dev/null || true)"
+  elif [[ -n "${NOTOVER_SPARKLE_PRIVATE_KEY:-}" ]]; then
+    ED_SIG="$(printf '%s\n' "$NOTOVER_SPARKLE_PRIVATE_KEY" | "$SIGN_UPDATE_BIN" --ed-key-file - -p "$DMG_PATH" 2>/dev/null || true)"
+  else
+    # Guard Keychain reads so headless/CI shells do not block indefinitely on an ACL prompt.
+    ED_SIG="$(perl -e 'alarm 5; exec @ARGV' "$SIGN_UPDATE_BIN" -p "$DMG_PATH" 2>/dev/null || true)"
+  fi
+fi
+
+if [[ -n "$ED_SIG" ]]; then
+  PUB_RFC822="$(LC_ALL=C date -Ru)"
+  DMG_URL="https://github.com/Renoceros/NotOver/releases/download/v${APP_VERSION}/NotOver-${APP_VERSION}.dmg"
+  cat > "$APPCAST_PATH" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>NotOver Updates</title>
+    <link>https://github.com/Renoceros/NotOver/releases</link>
+    <description>Signed updates for NotOver on Apple Silicon.</description>
+    <language>en</language>
+    <item>
+      <title>NotOver ${APP_VERSION}</title>
+      <pubDate>${PUB_RFC822}</pubDate>
+      <sparkle:version>${APP_BUILD}</sparkle:version>
+      <sparkle:shortVersionString>${APP_VERSION}</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <enclosure url="${DMG_URL}" length="${DMG_LEN_BYTES}" type="application/octet-stream" sparkle:edSignature="${ED_SIG}" />
+    </item>
+  </channel>
+</rss>
+XML
+  echo "[SPARKLE] Generated $APPCAST_PATH (edSignature=${ED_SIG:0:16}..., length=${DMG_LEN_BYTES})"
+else
+  echo "[WARN] Sparkle EdDSA signing timed out or key unavailable (grant Keychain access to sign_update once interactively, or set NOTOVER_SPARKLE_KEY_FILE)."
+fi
+
+echo "[6/6] Exporting hyp.notover if HoyoPlay profile and installer exist..."
 HYP_OUT="${DIST_DIR}/hyp.notover"
 CLI_BIN="$REPO_ROOT/build/NotOver.app/Contents/MacOS/notover"
 HOYO_INSTALLER="${HOME}/Downloads/HoYoPlay_install_ua_20cdf88659a8.exe"

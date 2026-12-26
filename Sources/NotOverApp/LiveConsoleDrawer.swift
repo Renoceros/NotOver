@@ -30,7 +30,7 @@ struct LiveConsoleContent: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: 260)
+                .fixedSize()
                 .help("Filter runtime logs by stream source")
 
                 TextField("Filter logs...", text: $filterText)
