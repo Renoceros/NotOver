@@ -134,22 +134,12 @@ public struct DependencyVerbInstaller: Sendable {
         engineRootURL: URL
     ) -> LaunchPlan {
         let resolved = engine.resolvedPaths(rootDirectory: engineRootURL)
-        let wineLibURL = resolved.rootURL.appendingPathComponent("wine/lib").standardizedFileURL
-        let dyldPaths = [resolved.unixLibDirURL.path, wineLibURL.path, "/usr/lib"].joined(separator: ":")
-
-        var env: [String: String] = [
-            "WINEPREFIX": prefixURL.standardizedFileURL.path,
-            "WINELOADER": resolved.wineBinaryURL.path,
-            "WINESERVER": resolved.wineserverBinaryURL.path,
-            "WINEDEBUG": "-all",
-            "WINEDLLOVERRIDES": "mscoree,mshtml=",
-            "DYLD_FALLBACK_LIBRARY_PATH": dyldPaths
-        ]
-        if bottle.syncPrimitive == .msync {
-            env["WINEMSYNC"] = "1"
-        } else if bottle.syncPrimitive == .esync {
-            env["WINEESYNC"] = "1"
-        }
+        let loaderURL = resolved.preferredWineLoaderURL
+        var env = resolved.baseRuntimeEnvironment(
+            prefixURL: prefixURL,
+            syncPrimitive: bottle.syncPrimitive
+        )
+        env["WINEDLLOVERRIDES"] = "mscoree,mshtml="
 
         return LaunchPlan(
             gameId: UUID(),
@@ -158,7 +148,7 @@ public struct DependencyVerbInstaller: Sendable {
             engineId: engine.engineId,
             translationProfile: engine.translationProfile,
             prefixURL: prefixURL.standardizedFileURL,
-            wineExecutableURL: resolved.wineBinaryURL,
+            wineExecutableURL: loaderURL,
             wineserverExecutableURL: resolved.wineserverBinaryURL,
             targetExecutableURL: artifactURL.standardizedFileURL,
             windowsExecutablePath: nil,

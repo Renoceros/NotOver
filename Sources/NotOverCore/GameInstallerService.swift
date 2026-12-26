@@ -253,25 +253,12 @@ public struct GameInstallerService: Sendable {
         }
 
         let resolved = engine.resolvedPaths(rootDirectory: engineRootURL)
-        let wineLibURL = resolved.rootURL.appendingPathComponent("wine/lib", isDirectory: true).standardizedFileURL
-        var dyldPaths: [String] = []
-        for candidate in [resolved.unixLibDirURL.path, wineLibURL.path, "/usr/lib"] where !dyldPaths.contains(candidate) {
-            dyldPaths.append(candidate)
-        }
-
-        var env: [String: String] = [
-            "WINEPREFIX": standardizedPrefixURL.path,
-            "WINELOADER": resolved.wineBinaryURL.path,
-            "WINESERVER": resolved.wineserverBinaryURL.path,
-            "WINEDEBUG": "-all",
-            "WINEDLLOVERRIDES": "mscoree,mshtml=",
-            "DYLD_FALLBACK_LIBRARY_PATH": dyldPaths.joined(separator: ":")
-        ]
-        if bottle.syncPrimitive == .msync {
-            env["WINEMSYNC"] = "1"
-        } else if bottle.syncPrimitive == .esync {
-            env["WINEESYNC"] = "1"
-        }
+        let loaderURL = resolved.preferredWineLoaderURL
+        var env = resolved.baseRuntimeEnvironment(
+            prefixURL: standardizedPrefixURL,
+            syncPrimitive: bottle.syncPrimitive
+        )
+        env["WINEDLLOVERRIDES"] = "mscoree,mshtml="
 
         let targetExecutableURL: URL
         let targetWindowsPath: String?
@@ -279,7 +266,7 @@ public struct GameInstallerService: Sendable {
 
         if ext == "msi" {
             // Invoke Wine's builtin msiexec via argv[1] so Windows Installer packages run natively.
-            targetExecutableURL = resolved.wineBinaryURL
+            targetExecutableURL = loaderURL
             targetWindowsPath = nil
             launchArguments = ["msiexec", "/i", resolvedDosPath] + additionalArguments
         } else {
@@ -295,7 +282,7 @@ public struct GameInstallerService: Sendable {
             engineId: engine.engineId,
             translationProfile: engine.translationProfile,
             prefixURL: standardizedPrefixURL,
-            wineExecutableURL: resolved.wineBinaryURL,
+            wineExecutableURL: loaderURL,
             wineserverExecutableURL: resolved.wineserverBinaryURL,
             targetExecutableURL: targetExecutableURL,
             windowsExecutablePath: targetWindowsPath,

@@ -50,37 +50,13 @@ public struct EnvironmentSynthesizer: Sendable {
             workingDirectoryURL = targetExecutableURL.deletingLastPathComponent()
         }
 
-        let bundleLoaderURL = resolvedEngine.unixLibDirURL
-            .appendingPathComponent("wine.app/Contents/MacOS/wine", isDirectory: false)
-        let wineLoaderURL = FileManager.default.isExecutableFile(atPath: bundleLoaderURL.path)
-            ? bundleLoaderURL
-            : resolvedEngine.wineBinaryURL
-
-        var env: [String: String] = [:]
-        env["HOME"] = FileManager.default.homeDirectoryForCurrentUser.path
-        env["USER"] = ProcessInfo.processInfo.userName
-        env["TMPDIR"] = NSTemporaryDirectory()
-        env["PATH"] = "\(resolvedEngine.wineBinaryURL.deletingLastPathComponent().path):/usr/bin:/bin:/usr/sbin:/sbin"
-        env["WINEPREFIX"] = standardizedPrefixURL.path
-        env["WINELOADER"] = wineLoaderURL.path
-        env["WINESERVER"] = resolvedEngine.wineserverBinaryURL.path
-        env["WINEDEBUG"] = "-all,err+module,err+ntoskrnl"
-
-        switch bottle.syncPrimitive {
-        case .msync:
-            env["WINEMSYNC"] = "1"
-        case .esync:
-            env["WINEESYNC"] = "1"
-        case .server:
-            break
-        }
-
+        let wineLoaderURL = resolvedEngine.preferredWineLoaderURL
+        var env = resolvedEngine.baseRuntimeEnvironment(
+            prefixURL: standardizedPrefixURL,
+            syncPrimitive: bottle.syncPrimitive,
+            wineDebug: "-all,err+module,err+ntoskrnl"
+        )
         let wineLibURL = resolvedEngine.rootURL.appendingPathComponent("wine/lib").standardizedFileURL
-        var dyldPaths: [String] = []
-        for candidate in [resolvedEngine.unixLibDirURL.path, wineLibURL.path, "/usr/lib"] where !dyldPaths.contains(candidate) {
-            dyldPaths.append(candidate)
-        }
-        env["DYLD_FALLBACK_LIBRARY_PATH"] = dyldPaths.joined(separator: ":")
 
         let gstFrameworkRootURL = wineLibURL
             .appendingPathComponent("GStreamer.framework/Versions/1.0", isDirectory: true)

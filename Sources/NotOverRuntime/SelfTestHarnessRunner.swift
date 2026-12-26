@@ -139,11 +139,8 @@ public struct SelfTestHarnessRunner: Sendable {
         let tempPrefixURL = created.prefixURL
         defer { try? FileManager.default.removeItem(at: created.bottleRootURL) }
 
-        let bundleLoaderURL = resolved.unixLibDirURL
-            .appendingPathComponent("wine.app/Contents/MacOS/wine", isDirectory: false)
-        let loaderPath = FileManager.default.isExecutableFile(atPath: bundleLoaderURL.path)
-            ? bundleLoaderURL.path
-            : resolved.wineBinaryURL.path
+        let loaderURL = resolved.preferredWineLoaderURL
+        let loaderPath = loaderURL.path
 
         let supervisor = WineProcessSupervisor()
         let bootRoute = GraphicsRoute(
@@ -158,7 +155,7 @@ public struct SelfTestHarnessRunner: Sendable {
             engineId: selected.manifest.engineId,
             translationProfile: selected.manifest.translationProfile,
             prefixURL: tempPrefixURL,
-            wineExecutableURL: resolved.wineBinaryURL,
+            wineExecutableURL: loaderURL,
             wineserverExecutableURL: resolved.wineserverBinaryURL,
             targetExecutableURL: resolved.winebootBinaryURL,
             windowsExecutablePath: "wineboot",
