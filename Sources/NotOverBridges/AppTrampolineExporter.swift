@@ -18,7 +18,94 @@ public struct AppTrampolineExporter: Sendable {
 
     public static func fallbackUserExportDirectoryURL() -> URL {
         FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Applications/Games", isDirectory: true)
+    }
+
+    public static func legacyUserExportDirectoryURL() -> URL {
+        FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Applications/NotOver Games", isDirectory: true)
+    }
+
+    public static func defaultSearchDirectories(extraDirectories: [URL] = []) -> [URL] {
+        var candidates: [URL] = [
+            URL(fileURLWithPath: "/Applications/Games", isDirectory: true),
+            fallbackUserExportDirectoryURL(),
+            legacyUserExportDirectoryURL()
+        ]
+        candidates.append(contentsOf: extraDirectories)
+        var seen: Set<String> = []
+        return candidates.filter { url in
+            seen.insert(url.standardizedFileURL.path).inserted
+        }
+    }
+
+    /// Discovers exported `.app` trampoline bundles referencing `gameId` inside the given directories.
+    public func findExportedTrampolines(
+        for gameId: UUID,
+        searchDirectories: [URL] = AppTrampolineExporter.defaultSearchDirectories()
+    ) -> [URL] {
+        let fm = FileManager.default
+        let targetNeedle = gameId.uuidString
+        var matches: [URL] = []
+        var seenPaths: Set<String> = []
+
+        for dir in searchDirectories {
+            guard fm.fileExists(atPath: dir.path),
+                  let children = try? fm.contentsOfDirectory(
+                    at: dir,
+                    includingPropertiesForKeys: [.isDirectoryKey],
+                    options: [.skipsHiddenFiles]
+                  ) else {
+                continue
+            }
+
+            for child in children where child.pathExtension.lowercased() == "app" {
+                let launchURL = child.appendingPathComponent("Contents/MacOS/launch", isDirectory: false)
+                guard let launchScript = try? String(contentsOf: launchURL, encoding: .utf8),
+                      launchScript.contains(targetNeedle) else {
+                    continue
+                }
+                let plistURL = child.appendingPathComponent("Contents/Info.plist", isDirectory: false)
+                if let plistData = try? Data(contentsOf: plistURL),
+                   let plistString = String(data: plistData, encoding: .utf8),
+                   !plistString.contains("dev.notover.game.") {
+                    continue
+                }
+                let path = child.standardizedFileURL.path
+                if seenPaths.insert(path).inserted {
+                    matches.append(child.standardizedFileURL)
+                }
+            }
+        }
+        return matches.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    /// Removes all exported `.app` trampoline bundles referencing `gameId`, returning removed bundle URLs.
+    @discardableResult
+    public func removeExportedTrampolines(
+        for gameId: UUID,
+        searchDirectories: [URL] = AppTrampolineExporter.defaultSearchDirectories(),
+        moveToTrash: Bool = true
+    ) throws -> [URL] {
+        let fm = FileManager.default
+        let matches = findExportedTrampolines(for: gameId, searchDirectories: searchDirectories)
+        var removed: [URL] = []
+
+        for bundleURL in matches {
+            if moveToTrash {
+                do {
+                    try fm.trashItem(at: bundleURL, resultingItemURL: nil)
+                } catch {
+                    if fm.fileExists(atPath: bundleURL.path) {
+                        try fm.removeItem(at: bundleURL)
+                    }
+                }
+            } else if fm.fileExists(atPath: bundleURL.path) {
+                try fm.removeItem(at: bundleURL)
+            }
+            removed.append(bundleURL)
+        }
+        return removed
     }
 
     public init() {}

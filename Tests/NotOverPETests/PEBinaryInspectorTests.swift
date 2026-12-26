@@ -524,3 +524,104 @@ private enum SyntheticPEBuilder {
         return buf
     }
 }
+
+@Suite("PEIconExtractor Tests")
+struct PEIconExtractorTests {
+    @Test("PEIconExtractor extracts RT_GROUP_ICON + RT_ICON into a valid multi-entry .ico payload")
+    func extractIconFromSyntheticResourceSection() throws {
+        let oneByOnePNG = Data([
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+            0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41,
+            0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+            0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99,
+            0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+            0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82
+        ])
+
+        let peOffset = 0x80
+        let coffOffset = peOffset + 4
+        let optOffset = coffOffset + 20
+        let optSize = 240
+        let sectionTableOffset = optOffset + optSize
+        let rsrcRawOffset = 0x400
+        let rsrcRVA: UInt32 = 0x3000
+
+        var rsrc = Data(count: 1024)
+        func w16(_ d: inout Data, _ val: UInt16, at off: Int) {
+            d[off] = UInt8(val & 0xFF)
+            d[off + 1] = UInt8(val >> 8)
+        }
+        func w32(_ d: inout Data, _ val: UInt32, at off: Int) {
+            d[off] = UInt8(val & 0xFF)
+            d[off + 1] = UInt8((val >> 8) & 0xFF)
+            d[off + 2] = UInt8((val >> 16) & 0xFF)
+            d[off + 3] = UInt8((val >> 24) & 0xFF)
+        }
+
+        // Layout inside .rsrc:
+        // 0x000: Root dir (2 ID entries: type 3 RT_ICON, type 14 RT_GROUP_ICON) = 16 + 16 = 32 bytes
+        // 0x020: Type 3 dir (1 ID entry: id 7) = 16 + 8 = 24 bytes
+        // 0x038: Type 14 dir (1 ID entry: id 1) = 16 + 8 = 24 bytes
+        // 0x050: Icon 7 data entry (16 bytes) -> RVA payload at 0x100
+        // 0x060: Group 1 data entry (16 bytes) -> RVA payload at 0x080
+        w16(&rsrc, 2, at: 0x000 + 14)
+        w32(&rsrc, 3, at: 0x010)
+        w32(&rsrc, 0x8000_0020, at: 0x014)
+        w32(&rsrc, 14, at: 0x018)
+        w32(&rsrc, 0x8000_0038, at: 0x01C)
+
+        w16(&rsrc, 1, at: 0x020 + 14)
+        w32(&rsrc, 7, at: 0x030)
+        w32(&rsrc, 0x050, at: 0x034)
+
+        w16(&rsrc, 1, at: 0x038 + 14)
+        w32(&rsrc, 1, at: 0x048)
+        w32(&rsrc, 0x060, at: 0x04C)
+
+        w32(&rsrc, rsrcRVA + 0x100, at: 0x050)
+        w32(&rsrc, UInt32(oneByOnePNG.count), at: 0x054)
+
+        // GRPICONDIR (6 + 14 = 20 bytes)
+        w16(&rsrc, 0, at: 0x080)
+        w16(&rsrc, 1, at: 0x082)
+        w16(&rsrc, 1, at: 0x084)
+        rsrc[0x086] = 1 // w
+        rsrc[0x087] = 1 // h
+        w16(&rsrc, 1, at: 0x08A) // planes
+        w16(&rsrc, 32, at: 0x08C) // bpp
+        w32(&rsrc, UInt32(oneByOnePNG.count), at: 0x08E)
+        w16(&rsrc, 7, at: 0x092) // nID
+
+        w32(&rsrc, rsrcRVA + 0x080, at: 0x060)
+        w32(&rsrc, 20, at: 0x064)
+
+        rsrc.replaceSubrange(0x100..<(0x100 + oneByOnePNG.count), with: oneByOnePNG)
+
+        var pe = Data(count: rsrcRawOffset + rsrc.count)
+        w16(&pe, 0x5A4D, at: 0)
+        w32(&pe, UInt32(peOffset), at: 0x3C)
+        w32(&pe, 0x0000_4550, at: peOffset)
+        w16(&pe, 0x8664, at: coffOffset)
+        w16(&pe, 1, at: coffOffset + 2)
+        w16(&pe, UInt16(optSize), at: coffOffset + 16)
+        w16(&pe, 0x020B, at: optOffset)
+        w32(&pe, 16, at: optOffset + 108)
+        w32(&pe, rsrcRVA, at: optOffset + 112 + 2 * 8)
+        w32(&pe, UInt32(rsrc.count), at: optOffset + 112 + 2 * 8 + 4)
+
+        let secName = Array(".rsrc".utf8)
+        pe.replaceSubrange(sectionTableOffset..<(sectionTableOffset + secName.count), with: secName)
+        w32(&pe, UInt32(rsrc.count), at: sectionTableOffset + 8)
+        w32(&pe, rsrcRVA, at: sectionTableOffset + 12)
+        w32(&pe, UInt32(rsrc.count), at: sectionTableOffset + 16)
+        w32(&pe, UInt32(rsrcRawOffset), at: sectionTableOffset + 20)
+        pe.replaceSubrange(rsrcRawOffset..<(rsrcRawOffset + rsrc.count), with: rsrc)
+
+        let ico = try #require(PEIconExtractor().extractICOData(from: pe))
+        #expect(ico.prefix(6) == Data([0x00, 0x00, 0x01, 0x00, 0x01, 0x00]))
+        #expect(ico.suffix(oneByOnePNG.count) == oneByOnePNG)
+    }
+}

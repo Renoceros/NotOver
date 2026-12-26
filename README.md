@@ -61,10 +61,12 @@ Development follows a strict 6-cycle empirical escalation ladder:
 
 ## Documentation & Governance Index
 
+- **Help & Wiki Home:** [documentation/wiki/Home.md](./documentation/wiki/Home.md)
+- **CLI Reference Manual (`notover`):** [documentation/CLI_REFERENCE.md](./documentation/CLI_REFERENCE.md)
+- **User Documentation & How-To Guide:** [documentation/04_USER_GUIDE.md](./documentation/04_USER_GUIDE.md)
 - **Software Requirements Specification (SRS):** [documentation/01_SRS.md](./documentation/01_SRS.md)
 - **Software Design Description (SDD):** [documentation/02_SDD.md](./documentation/02_SDD.md)
 - **Test Documentation Specification:** [documentation/03_TEST_SPEC.md](./documentation/03_TEST_SPEC.md)
-- **User Documentation & How-To Guide:** [documentation/04_USER_GUIDE.md](./documentation/04_USER_GUIDE.md)
 - **Software Configuration Management Plan (SCM):** [documentation/05_SCM.md](./documentation/05_SCM.md)
 - **Verification & Validation Plan (V&V / RTM):** [documentation/06_VV.md](./documentation/06_VV.md)
 - **Software Quality Assurance Plan (SQA):** [documentation/07_SQA.md](./documentation/07_SQA.md)

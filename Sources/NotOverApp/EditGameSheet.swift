@@ -15,7 +15,11 @@ struct EditGameSheet: View {
     @State private var launchArgsText: String = ""
     @State private var envText: String = ""
     @State private var pickedIconURL: URL?
+    @State private var pickedIconData: Data?
     @State private var pickedIconPreview: NSImage?
+    @State private var selectedCandidateId: String?
+    @State private var discoveredIcons: [DiscoveredGameIconCandidate] = []
+    @State private var isScanningIcons: Bool = false
     @State private var resetCustomIcon: Bool = false
     @State private var bottleCandidates: [InstallerExecutableCandidate] = []
     @State private var isSaving: Bool = false
@@ -32,47 +36,110 @@ struct EditGameSheet: View {
                     Text("Game Icon")
                         .foregroundStyle(.secondary)
                         .gridColumnAlignment(.trailing)
-                    HStack(spacing: 14) {
-                        Group {
-                            if let preview = pickedIconPreview {
-                                Image(nsImage: preview)
-                                    .resizable()
-                                    .scaledToFill()
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 14) {
+                            Group {
+                                if let preview = pickedIconPreview {
+                                    Image(nsImage: preview)
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .scaledToFill()
+                                        .frame(width: 56, height: 56)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                } else if resetCustomIcon {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(Color.accentColor.opacity(0.15))
+                                        Image(systemName: "arrow.counterclockwise")
+                                            .foregroundStyle(Color.accentColor)
+                                    }
                                     .frame(width: 56, height: 56)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            } else if resetCustomIcon {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(Color.accentColor.opacity(0.15))
-                                    Image(systemName: "arrow.counterclockwise")
-                                        .foregroundStyle(Color.accentColor)
+                                } else {
+                                    GameIconView(game: game, size: 56)
                                 }
-                                .frame(width: 56, height: 56)
-                            } else {
-                                GameIconView(game: game, size: 56)
+                            }
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(Color.primary.opacity(0.14), lineWidth: 0.75)
+                            )
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) {
+                                    Button("Choose Image...") {
+                                        chooseIconImage()
+                                    }
+                                    .controlSize(.small)
+                                    .help("Pick a custom .png, .jpg, .icns, or .ico image for this game card")
+
+                                    Button("Reset to Auto") {
+                                        pickedIconURL = nil
+                                        pickedIconData = nil
+                                        pickedIconPreview = nil
+                                        selectedCandidateId = nil
+                                        resetCustomIcon = true
+                                    }
+                                    .controlSize(.small)
+                                    .disabled(game.customIconPath == nil && pickedIconURL == nil && pickedIconData == nil)
+                                    .help("Revert back to the automatic Steam, square folder, or embedded .exe icon")
+                                }
+                                Text("Custom icon is saved inside your NotOver profile directory.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                             }
                         }
 
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 8) {
-                                Button("Choose Image...") {
-                                    chooseIconImage()
+                        if isScanningIcons || !discoveredIcons.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Text("Found in Game Folder & Executable")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                    if isScanningIcons {
+                                        ProgressView()
+                                            .controlSize(.mini)
+                                    }
                                 }
-                                .controlSize(.small)
-                                .help("Pick a custom .png, .jpg, .icns, or .ico image for this game card")
 
-                                Button("Reset to Auto") {
-                                    pickedIconURL = nil
-                                    pickedIconPreview = nil
-                                    resetCustomIcon = true
+                                if !discoveredIcons.isEmpty {
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(spacing: 8) {
+                                            ForEach(discoveredIcons) { candidate in
+                                                let isSelected = selectedCandidateId == candidate.id
+                                                Button {
+                                                    selectCandidate(candidate)
+                                                } label: {
+                                                    ZStack(alignment: .bottomTrailing) {
+                                                        Image(nsImage: candidate.previewImage)
+                                                            .resizable()
+                                                            .interpolation(.high)
+                                                            .scaledToFill()
+                                                            .frame(width: 44, height: 44)
+                                                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                                            .overlay(
+                                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                                    .stroke(
+                                                                        isSelected ? Color.accentColor : Color.primary.opacity(0.14),
+                                                                        lineWidth: isSelected ? 2 : 0.75
+                                                                    )
+                                                            )
+
+                                                        if isSelected {
+                                                            Image(systemName: "checkmark.circle.fill")
+                                                                .font(.system(size: 13))
+                                                                .foregroundStyle(.white, Color.accentColor)
+                                                                .offset(x: 2, y: 2)
+                                                        }
+                                                    }
+                                                    .padding(2)
+                                                }
+                                                .buttonStyle(.plain)
+                                                .help("\(candidate.label) (\(candidate.pixelSizeText))")
+                                            }
+                                        }
+                                    }
+                                    .frame(height: 52)
                                 }
-                                .controlSize(.small)
-                                .disabled(game.customIconPath == nil && pickedIconURL == nil)
-                                .help("Revert back to the automatic Steam or embedded .exe icon")
                             }
-                            Text("Custom icon is saved inside your NotOver profile directory.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -164,6 +231,7 @@ struct EditGameSheet: View {
                             launchArguments: parsedArgs,
                             environmentOverrides: parsedEnv,
                             newIconURL: pickedIconURL,
+                            newIconData: pickedIconData,
                             resetCustomIcon: resetCustomIcon
                         )
                         isSaving = false
@@ -176,7 +244,7 @@ struct EditGameSheet: View {
             }
         }
         .padding(24)
-        .frame(width: 600)
+        .frame(width: 620)
         .onAppear {
             title = game.title
             executablePath = game.executablePath
@@ -185,6 +253,31 @@ struct EditGameSheet: View {
                 envText = env.keys.sorted().map { "\($0)=\(env[$0] ?? "")" }.joined(separator: "\n")
             }
             bottleCandidates = store.discoverBottleExecutables(bottleId: game.bottleId, preferredTitle: game.title)?.candidates ?? []
+        }
+        .task(id: game.gameId) {
+            isScanningIcons = true
+            discoveredIcons = await GameIconCache.shared.discoverCandidates(for: game)
+            isScanningIcons = false
+        }
+    }
+
+    private func selectCandidate(_ candidate: DiscoveredGameIconCandidate) {
+        selectedCandidateId = candidate.id
+        resetCustomIcon = false
+        pickedIconPreview = candidate.previewImage
+        switch candidate.source {
+        case .file(let url):
+            pickedIconURL = url
+            pickedIconData = nil
+        case .embeddedExecutable(let rawData):
+            pickedIconURL = nil
+            if let tiff = candidate.previewImage.tiffRepresentation,
+               let rep = NSBitmapImageRep(data: tiff),
+               let pngData = rep.representation(using: .png, properties: [:]) {
+                pickedIconData = pngData
+            } else {
+                pickedIconData = rawData
+            }
         }
     }
 
@@ -197,7 +290,9 @@ struct EditGameSheet: View {
         panel.prompt = "Select Icon"
         if panel.runModal() == .OK, let url = panel.url, let img = NSImage(contentsOf: url) {
             pickedIconURL = url
+            pickedIconData = nil
             pickedIconPreview = img
+            selectedCandidateId = nil
             resetCustomIcon = false
         }
     }

@@ -15,8 +15,8 @@
 
 ## 1. Documentation Audience & Delivery Channels
 
-- **Standard Players:** Read this guide inside the repository (`documentation/04_USER_GUIDE.md`) and `README.md` to install, import, and play Windows games.
-- **Advanced Users & Contributors:** Pair this guide with CLI flags (`notover --help`) and [documentation/ENGINE_BUILD_SPEC.md](./ENGINE_BUILD_SPEC.md) to build and verify custom Engine Bundles.
+- **Standard Players:** Read this guide inside the repository (`documentation/04_USER_GUIDE.md`), the [Wiki Home](./wiki/Home.md), and `README.md` to install, import, and play Windows games.
+- **Advanced Users & Contributors:** Pair this guide with [documentation/CLI_REFERENCE.md](./CLI_REFERENCE.md), `notover --help`, and [documentation/ENGINE_BUILD_SPEC.md](./ENGINE_BUILD_SPEC.md) to automate workflows and verify Engine Bundles.
 
 ---
 
@@ -55,11 +55,12 @@
 3. Click **Export .notover File...** and save the archive (`> 4 GiB` multi-part `.bin` payloads are supported).
 4. On the receiving Mac, click **Import .notover**, select the archive, and click **Import & Setup**.
 
-### Procedure 3.4: Export a Standalone `.app` Shortcut
+### Procedure 3.4: Export or Remove a Standalone `.app` Shortcut
 1. Open the game card menu (`...`) and select **Export .app Shortcut...**.
-2. Choose `/Applications/Games` (default when writable) or `~/Applications/NotOver Games` and confirm **Export**.
+2. Choose `/Applications/Games` (default when writable) or `~/Applications/Games` and confirm **Export**.
 3. Wait for `NotOver` to generate `<Game>.app` with `AppIcon.icns` and reveal it in Finder.
 4. Double-click `<Game>.app` from Finder, Spotlight, or **Games** to launch the title directly.
+5. To uninstall the shortcut without touching the bottle, choose **Remove .app Shortcut** from the card menu or Inspector **Share** menu.
 
 ### Procedure 3.5: Enable Advanced Mode and Run `test.exe` Diagnostics
 1. Press `Cmd+,` or open **NotOver -> Settings...**.

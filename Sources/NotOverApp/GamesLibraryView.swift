@@ -1,5 +1,14 @@
+import AppKit
 import SwiftUI
 import NotOverModels
+
+private enum LibraryFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case playing = "Playing"
+    case verified = "Verified"
+
+    var id: String { rawValue }
+}
 
 /// Primary home library view displaying installed Windows games as a visual card grid.
 struct GamesLibraryView: View {
@@ -10,23 +19,50 @@ struct GamesLibraryView: View {
     let onAddSteamDepot: () -> Void
 
     @State private var searchText: String = ""
+    @State private var activeFilter: LibraryFilter = .all
+    @FocusState private var isSearchFocused: Bool
     @State private var bottleSettingsGame: GameProfile?
     @State private var editingGame: GameProfile?
     @State private var exportingGame: GameProfile?
     @State private var gamePendingDeletion: GameProfile?
     @State private var selectedDetailGameId: UUID?
-    @State private var hoveredGameId: UUID?
 
     private let columns = [
-        GridItem(.adaptive(minimum: 220, maximum: 280), spacing: 18, alignment: .top)
+        GridItem(.adaptive(minimum: 230, maximum: 280), spacing: 20, alignment: .top)
     ]
+
+    private var hasVerifiedGames: Bool {
+        store.games.contains { $0.latestBenchmark?.status == .verifiedGold }
+    }
+
+    private var availableFilters: [LibraryFilter] {
+        var result: [LibraryFilter] = [.all]
+        if !store.runningGameIds.isEmpty {
+            result.append(.playing)
+        }
+        if hasVerifiedGames {
+            result.append(.verified)
+        }
+        return result
+    }
 
     private var filteredGames: [GameProfile] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return store.games }
-        return store.games.filter {
-            $0.title.localizedCaseInsensitiveContains(query)
-                || $0.graphicsRoute.backend.shortDisplayName.localizedCaseInsensitiveContains(query)
+        return store.games.filter { game in
+            switch activeFilter {
+            case .all:
+                break
+            case .playing:
+                guard store.runningGameIds.contains(game.gameId) else { return false }
+            case .verified:
+                guard game.latestBenchmark?.status == .verifiedGold else { return false }
+            }
+
+            guard !query.isEmpty else { return true }
+            if game.title.localizedCaseInsensitiveContains(query) {
+                return true
+            }
+            return advancedMode && game.graphicsRoute.backend.shortDisplayName.localizedCaseInsensitiveContains(query)
         }
     }
 
@@ -47,9 +83,6 @@ struct GamesLibraryView: View {
                         }
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if filteredGames.isEmpty {
-                    ContentUnavailableView.search(text: searchText)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 20) {
@@ -57,60 +90,101 @@ struct GamesLibraryView: View {
                                 activeSessionsStrip
                             }
 
-                            LazyVGrid(columns: columns, spacing: 18) {
-                                ForEach(filteredGames) { game in
-                                    let bottle = store.bottles.first { $0.bottleId == game.bottleId }
-                                    GameGridCard(
-                                        game: game,
-                                        bottle: bottle,
-                                        advancedMode: advancedMode,
-                                        isRunning: store.runningGameIds.contains(game.gameId),
-                                        isStopping: store.stoppingGameIds.contains(game.gameId),
-                                        isHovered: hoveredGameId == game.gameId,
-                                        canLaunch: !store.engines.isEmpty,
-                                        onOpenDetail: {
-                                            store.selectedGameId = game.gameId
-                                            selectedDetailGameId = game.gameId
-                                        },
-                                        onToggleRun: {
-                                            if store.runningGameIds.contains(game.gameId) {
-                                                store.stopGame(game)
-                                            } else {
-                                                store.launchGame(game)
-                                            }
-                                        },
-                                        onOpenBottleSettings: {
-                                            bottleSettingsGame = game
-                                        },
-                                        onEditGame: {
-                                            editingGame = game
-                                        },
-                                        onExportRecipe: {
-                                            exportingGame = game
-                                        },
-                                        onExportApp: {
-                                            store.exportAppShortcut(for: game)
-                                        },
-                                        onForceKillBottle: {
-                                            store.forceStopBottleProcesses(bottleId: game.bottleId)
-                                        },
-                                        onDelete: {
-                                            gamePendingDeletion = game
-                                        }
+                            if filteredGames.isEmpty {
+                                ContentUnavailableView {
+                                    Label("No Matching Games", systemImage: "magnifyingglass")
+                                } description: {
+                                    Text(
+                                        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                            ? "No games match the '\(activeFilter.rawValue)' filter."
+                                            : "No games match \"\(searchText)\"."
                                     )
-                                    .onHover { hovering in
-                                        hoveredGameId = hovering ? game.gameId : (hoveredGameId == game.gameId ? nil : hoveredGameId)
+                                } actions: {
+                                    Button("Clear Filters") {
+                                        searchText = ""
+                                        activeFilter = .all
+                                    }
+                                    .controlSize(.small)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 280)
+                            } else {
+                                LazyVGrid(columns: columns, spacing: 20) {
+                                    ForEach(filteredGames) { game in
+                                        let bottle = store.bottles.first { $0.bottleId == game.bottleId }
+                                        let exportedApps = store.exportedAppURLs(for: game)
+                                        GameGridCard(
+                                            game: game,
+                                            bottle: bottle,
+                                            advancedMode: advancedMode,
+                                            isRunning: store.runningGameIds.contains(game.gameId),
+                                            isStopping: store.stoppingGameIds.contains(game.gameId),
+                                            canLaunch: !store.engines.isEmpty,
+                                            sample: store.liveTelemetry[game.gameId],
+                                            exportedAppURLs: exportedApps,
+                                            onOpenDetail: {
+                                                store.selectedGameId = game.gameId
+                                                selectedDetailGameId = game.gameId
+                                            },
+                                            onToggleRun: {
+                                                if store.runningGameIds.contains(game.gameId) {
+                                                    store.stopGame(game)
+                                                } else {
+                                                    store.launchGame(game)
+                                                }
+                                            },
+                                            onOpenBottleSettings: {
+                                                bottleSettingsGame = game
+                                            },
+                                            onEditGame: {
+                                                editingGame = game
+                                            },
+                                            onExportRecipe: {
+                                                exportingGame = game
+                                            },
+                                            onExportApp: {
+                                                store.exportAppShortcut(for: game)
+                                            },
+                                            onRevealApp: {
+                                                if !exportedApps.isEmpty {
+                                                    NSWorkspace.shared.activateFileViewerSelecting(exportedApps)
+                                                }
+                                            },
+                                            onRemoveApp: {
+                                                store.removeAppShortcuts(for: game)
+                                            },
+                                            onForceKillBottle: {
+                                                store.forceStopBottleProcesses(bottleId: game.bottleId)
+                                            },
+                                            onDelete: {
+                                                gamePendingDeletion = game
+                                            }
+                                        )
                                     }
                                 }
+                                .animation(.snappy(duration: 0.22), value: filteredGames.map(\.gameId))
                             }
                         }
                         .padding(24)
                     }
                     .scrollEdgeEffectStyle(.soft, for: .top)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        libraryHeaderBar
+                    }
                 }
             }
-            .navigationTitle("Games")
-            .searchable(text: $searchText, placement: .toolbar, prompt: "Search games")
+            .onChange(of: store.runningGameIds) { _, running in
+                if activeFilter == .playing && running.isEmpty {
+                    activeFilter = .all
+                }
+            }
+            .background {
+                Button("") {
+                    isSearchFocused = true
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                .opacity(0)
+                .allowsHitTesting(false)
+            }
             .navigationDestination(item: $selectedDetailGameId) { gameId in
                 if let current = store.games.first(where: { $0.gameId == gameId }) {
                     GameInspectorView(store: store, game: current)
@@ -131,108 +205,268 @@ struct GamesLibraryView: View {
         .gameDeleteConfirmation(game: $gamePendingDeletion, store: store)
     }
 
-    private var activeSessionsStrip: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(store.games.filter { store.runningGameIds.contains($0.gameId) }) { activeGame in
-                let isStopping = store.stoppingGameIds.contains(activeGame.gameId)
-                HStack(spacing: 12) {
-                    Circle()
-                        .fill(isStopping ? Color.orange : Color.green)
-                        .frame(width: 8, height: 8)
-                    Text(activeGame.title)
-                        .font(.callout.weight(.semibold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if isStopping {
-                        Text("Stopping...")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    } else if let sample = store.liveTelemetry[activeGame.gameId] {
-                        Text(
-                            String(
-                                format: "Running · %.0f MB · %.0fs",
-                                sample.physicalFootprintMb,
-                                sample.elapsedSeconds
-                            )
-                        )
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    } else {
-                        Text("Running")
+    private var libraryHeaderBar: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Text("Your Games")
+                    .font(.title2.bold())
+
+                Text("\(filteredGames.count)")
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.primary.opacity(0.08), in: Capsule())
+            }
+
+            if availableFilters.count > 1 {
+                HStack(spacing: 6) {
+                    ForEach(availableFilters) { filter in
+                        let selected = activeFilter == filter
+                        Button {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                activeFilter = filter
+                            }
+                        } label: {
+                            Text(filter.rawValue)
+                                .font(.caption.weight(selected ? .semibold : .medium))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06),
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Spacer()
+
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("Search games...", text: $searchText)
+                    .textFieldStyle(.plain)
+                    .font(.callout)
+                    .focused($isSearchFocused)
+                if !searchText.isEmpty {
+                    Button {
+                        searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    Spacer()
-                    Button("Details") {
-                        selectedDetailGameId = activeGame.gameId
-                    }
-                    .controlSize(.small)
-                    .help("Open details and live stats for \(activeGame.title)")
-
-                    Button(role: .destructive) {
-                        store.stopGame(activeGame)
-                    } label: {
-                        Text(isStopping ? "Stopping..." : "Stop")
-                    }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
-                    .tint(isStopping ? .orange : .red)
-                    .disabled(isStopping)
-                    .help(isStopping ? "Reaping Wine processes and shutting down the bottle" : "Terminate \(activeGame.title) and cleanly shut down wineserver")
+                    .buttonStyle(.plain)
+                    .help("Clear search")
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Color.green.opacity(0.28), lineWidth: 1)
-                )
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(width: 224)
+            .background(Color.primary.opacity(0.07), in: Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(isSearchFocused ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.12), lineWidth: 1)
+            )
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
+        .background(.bar)
+        .overlay(alignment: .bottom) {
+            Divider().opacity(0.45)
+        }
+    }
+
+    private var activeSessionsStrip: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("ACTIVE SESSIONS")
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(0.8)
+                    .foregroundStyle(.secondary)
+
+                Text("\(store.runningGameIds.count)")
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.green.opacity(0.16), in: Capsule())
+                    .foregroundStyle(.green)
+
+                Spacer()
+            }
+
+            VStack(spacing: 8) {
+                ForEach(store.games.filter { store.runningGameIds.contains($0.gameId) }) { activeGame in
+                    let isStopping = store.stoppingGameIds.contains(activeGame.gameId)
+                    HStack(spacing: 12) {
+                        Circle()
+                            .fill(isStopping ? Color.orange : Color.green)
+                            .frame(width: 8, height: 8)
+
+                        Text(activeGame.title)
+                            .font(.callout.weight(.semibold))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+
+                        if isStopping {
+                            Text("Shutting down...")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        } else if let sample = store.liveTelemetry[activeGame.gameId] {
+                            HStack(spacing: 6) {
+                                TelemetryPill(label: "PID \(sample.pid)")
+                                TelemetryPill(label: String(format: "%.0f MB", sample.physicalFootprintMb))
+                                TelemetryPill(label: String(format: "%.0fs", sample.elapsedSeconds))
+                            }
+                            .help(String(format: "Peak unified RAM: %.1f MB", sample.peakPhysicalFootprintMb))
+                        } else {
+                            TelemetryPill(label: "Running")
+                        }
+
+                        Spacer()
+
+                        Button("Inspector") {
+                            selectedDetailGameId = activeGame.gameId
+                        }
+                        .controlSize(.small)
+                        .help("Open details and live stats for \(activeGame.title)")
+
+                        Button(role: .destructive) {
+                            store.stopGame(activeGame)
+                        } label: {
+                            if isStopping {
+                                HStack(spacing: 5) {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                    Text("Stopping...")
+                                }
+                            } else {
+                                Text("Stop & Reap")
+                            }
+                        }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                        .tint(isStopping ? .orange : .red)
+                        .disabled(isStopping)
+                        .help(isStopping ? "Reaping Wine processes and shutting down the bottle" : "Terminate \(activeGame.title) and cleanly shut down wineserver")
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
             }
         }
+        .padding(14)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.green.opacity(0.28), lineWidth: 1)
+        )
+    }
+}
+
+private struct TelemetryPill: View {
+    let label: String
+
+    var body: some View {
+        Text(label)
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Color.primary.opacity(0.06), in: Capsule())
     }
 }
 
 private struct GameGridCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let game: GameProfile
     let bottle: BottleConfig?
     let advancedMode: Bool
     let isRunning: Bool
     let isStopping: Bool
-    let isHovered: Bool
     let canLaunch: Bool
+    let sample: ProcessTelemetrySnapshot?
+    let exportedAppURLs: [URL]
     let onOpenDetail: () -> Void
     let onToggleRun: () -> Void
     let onOpenBottleSettings: () -> Void
     let onEditGame: () -> Void
     let onExportRecipe: () -> Void
     let onExportApp: () -> Void
+    let onRevealApp: () -> Void
+    let onRemoveApp: () -> Void
     let onForceKillBottle: () -> Void
     let onDelete: () -> Void
+
+    @State private var isHovered: Bool = false
 
     private var isRetinaHiDPI: Bool {
         guard let bottle else { return false }
         return bottle.displayConfig.retinaMode && bottle.displayConfig.dpi >= 144
     }
 
+    private var consumerSubtitle: String {
+        if isStopping { return "Stopping..." }
+        if isRunning { return "Playing now" }
+        if !exportedAppURLs.isEmpty { return "Ready · Shortcut installed" }
+        return "Ready to play"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .topTrailing) {
+            ZStack(alignment: .top) {
                 Button(action: onOpenDetail) {
-                    GameArtworkBanner(game: game, cornerRadius: 0, iconSize: 72)
-                        .frame(height: 132)
-                        .frame(maxWidth: .infinity)
-                        .clipped()
+                    GameArtworkBanner(
+                        game: game,
+                        cornerRadius: 0,
+                        iconSize: 76,
+                        showCenteredIcon: true,
+                        isHovered: isHovered
+                    )
+                    .frame(height: 152)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
                 HStack(spacing: 6) {
-                    if isRunning && !isStopping {
-                        Text("Active")
+                    if advancedMode, isRunning, !isStopping, let sample {
+                        Text("\(Int(sample.physicalFootprintMb)) MB")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .foregroundStyle(.white)
+                    } else if game.latestBenchmark?.status == .verifiedGold {
+                        Label("Verified", systemImage: "checkmark.seal.fill")
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(Color.green.opacity(0.9), in: Capsule())
-                            .foregroundStyle(.white)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .foregroundStyle(.green)
+                    }
+
+                    Spacer()
+
+                    if isRunning && !isStopping {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(.white)
+                                .frame(width: 5, height: 5)
+                            Text("Playing")
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.green.opacity(0.9), in: Capsule())
+                        .foregroundStyle(.white)
                     } else if isStopping {
                         Text("Stopping")
                             .font(.caption2.weight(.semibold))
@@ -243,53 +477,17 @@ private struct GameGridCard: View {
                     }
 
                     Menu {
-                        Button {
-                            onOpenDetail()
-                        } label: {
-                            Label("Open Details", systemImage: "info.circle")
-                        }
-                        Button {
-                            onEditGame()
-                        } label: {
-                            Label("Edit Title, Icon & Launch...", systemImage: "pencil")
-                        }
-                        if advancedMode {
-                            Button {
-                                onOpenBottleSettings()
-                            } label: {
-                                Label("Display & Bottle Settings...", systemImage: "slider.horizontal.3")
-                            }
-                            .disabled(isRunning)
-                        }
-                        Button {
-                            onExportRecipe()
-                        } label: {
-                            Label("Share / Export .notover...", systemImage: "square.and.arrow.up")
-                        }
-                        Button {
-                            onExportApp()
-                        } label: {
-                            Label("Export .app Shortcut...", systemImage: "arrow.up.forward.app")
-                        }
-                        if advancedMode {
-                            Button(role: .destructive) {
-                                onForceKillBottle()
-                            } label: {
-                                Label("Force Kill Wine Processes", systemImage: "xmark.octagon")
-                            }
-                        }
-                        Divider()
-                        Button(role: .destructive) {
-                            onDelete()
-                        } label: {
-                            Label("Remove Game...", systemImage: "trash")
-                        }
-                        .disabled(isRunning)
+                        shortcutAndDetailMenuItems
                     } label: {
-                        Image(systemName: "ellipsis.circle.fill")
-                            .font(.title3)
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, Color.black.opacity(0.45))
+                        Image(systemName: "ellipsis")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 26, height: 26)
+                            .background(.ultraThinMaterial.opacity(0.85), in: Circle())
+                            .overlay(
+                                Circle()
+                                    .stroke(Color.white.opacity(0.22), lineWidth: 0.75)
+                            )
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
@@ -297,48 +495,48 @@ private struct GameGridCard: View {
                     .help("Game actions, customization, and sharing")
                 }
                 .padding(10)
-                .zIndex(2)
             }
-            .frame(height: 132)
+            .frame(height: 152)
             .clipped()
 
             HStack(alignment: .center, spacing: 10) {
                 Button(action: onOpenDetail) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(game.title)
-                            .font(.headline)
+                            .font(.system(size: 14, weight: .semibold))
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .help(game.title)
 
-                        HStack(spacing: 6) {
-                            Text(
-                                advancedMode
-                                    ? game.graphicsRoute.backend.shortDisplayName
-                                    : (isStopping ? "Stopping..." : (isRunning ? "Running" : "Ready"))
-                            )
-                            .font(.caption)
-                            .foregroundStyle(isStopping ? .orange : (isRunning && !advancedMode ? .green : .secondary))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                        if advancedMode {
+                            HStack(spacing: 6) {
+                                Text(game.graphicsRoute.backend.shortDisplayName)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
 
-                            if advancedMode && isRetinaHiDPI {
-                                Text("Retina")
-                                    .font(.caption2.weight(.medium))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
-                                    .foregroundStyle(Color.accentColor)
-                                    .fixedSize()
-                            } else if game.latestBenchmark?.status == .verifiedGold {
-                                Text("Verified")
-                                    .font(.caption2.weight(.medium))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.green.opacity(0.14), in: Capsule())
-                                    .foregroundStyle(.green)
-                                    .fixedSize()
+                                if isRetinaHiDPI {
+                                    Text("Retina")
+                                        .font(.caption2.weight(.medium))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                        .foregroundStyle(Color.accentColor)
+                                        .fixedSize()
+                                } else if !exportedAppURLs.isEmpty {
+                                    Image(systemName: "arrow.up.forward.app.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .help("Exported .app shortcut installed")
+                                }
                             }
+                        } else {
+                            Text(consumerSubtitle)
+                                .font(.caption)
+                                .foregroundStyle(isStopping ? .orange : (isRunning ? .green : .secondary))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -355,60 +553,113 @@ private struct GameGridCard: View {
                             .font(.caption.weight(.semibold))
                     }
                 }
-                .controlSize(.small)
+                .controlSize(.regular)
                 .buttonStyle(.borderedProminent)
                 .tint(isStopping ? .orange : (isRunning ? .red : .accentColor))
                 .disabled(isStopping || (!isRunning && !canLaunch))
                 .fixedSize()
                 .help(isStopping ? "Shutting down bottle and reaping Wine processes..." : (isRunning ? "Stop \(game.title) and reap Wine processes" : "Launch \(game.title)"))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
         }
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(
-                    isRunning ? Color.green.opacity(0.6) : (isHovered ? Color.primary.opacity(0.22) : Color.primary.opacity(0.1)),
+                    isRunning
+                        ? Color.green.opacity(0.65)
+                        : (isHovered ? Color.primary.opacity(0.24) : Color.primary.opacity(0.10)),
                     lineWidth: isRunning ? 1.5 : 1
                 )
         )
-        .shadow(color: .black.opacity(isHovered ? 0.16 : 0.08), radius: isHovered ? 12 : 6, y: isHovered ? 5 : 2)
+        .shadow(
+            color: isRunning ? Color.green.opacity(0.18) : .black.opacity(isHovered ? 0.18 : 0.07),
+            radius: isRunning ? 14 : (isHovered ? 14 : 6),
+            y: isHovered ? 6 : 2
+        )
+        .scaleEffect(isHovered && !reduceMotion ? 1.015 : 1.0)
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.16)) {
+                isHovered = hovering
+            }
+        }
         .contextMenu {
             Button(isRunning ? "Stop" : "Play") {
                 onToggleRun()
             }
-            Button("Open Details") {
-                onOpenDetail()
-            }
-            Button("Edit Title, Icon & Launch...") {
-                onEditGame()
-            }
-            if advancedMode {
-                Button("Display & Bottle Settings...") {
-                    onOpenBottleSettings()
-                }
-                .disabled(isRunning)
-            }
-            Button("Share / Export .notover...") {
-                onExportRecipe()
-            }
-            Button("Export .app Shortcut...") {
-                onExportApp()
-            }
-            if advancedMode {
-                Button("Force Kill Wine Processes", role: .destructive) {
-                    onForceKillBottle()
-                }
-            }
-            Divider()
-            Button("Remove Game...", role: .destructive) {
-                onDelete()
+            shortcutAndDetailMenuItems
+        }
+        .help("Click to inspect \(game.title), or click Play to launch")
+    }
+
+    @ViewBuilder
+    private var shortcutAndDetailMenuItems: some View {
+        Button {
+            onOpenDetail()
+        } label: {
+            Label("Open Details", systemImage: "info.circle")
+        }
+        Button {
+            onEditGame()
+        } label: {
+            Label("Edit Title, Icon & Launch...", systemImage: "pencil")
+        }
+        if advancedMode {
+            Button {
+                onOpenBottleSettings()
+            } label: {
+                Label("Display & Bottle Settings...", systemImage: "slider.horizontal.3")
             }
             .disabled(isRunning)
         }
-        .help("Click to inspect \(game.title), or click Play to launch")
+        Button {
+            onExportRecipe()
+        } label: {
+            Label("Share / Export .notover...", systemImage: "square.and.arrow.up")
+        }
+
+        Divider()
+
+        Button {
+            onExportApp()
+        } label: {
+            Label(
+                exportedAppURLs.isEmpty ? "Export .app Shortcut..." : "Re-export .app Shortcut...",
+                systemImage: "arrow.up.forward.app"
+            )
+        }
+        if !exportedAppURLs.isEmpty {
+            Button {
+                onRevealApp()
+            } label: {
+                Label("Reveal .app Shortcut", systemImage: "folder")
+            }
+            Button(role: .destructive) {
+                onRemoveApp()
+            } label: {
+                Label("Remove .app Shortcut", systemImage: "trash.slash")
+            }
+        }
+
+        if advancedMode {
+            Divider()
+            Button(role: .destructive) {
+                onForceKillBottle()
+            } label: {
+                Label("Force Kill Wine Processes", systemImage: "xmark.octagon")
+            }
+        }
+
+        Divider()
+        Button(role: .destructive) {
+            onDelete()
+        } label: {
+            Label("Remove Game...", systemImage: "trash")
+        }
+        .disabled(isRunning)
     }
 }
 
