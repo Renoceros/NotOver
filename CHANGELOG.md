@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Fixed
+- **ARM64EC `highmem` Low `KUSER_SHARED_DATA` Redirection (`engine-recipes/`, `wine-11.23-arm64ec-fex-r1`):**
+  - Added `engine-recipes/patches/fex/0001-ARM64EC-Redirect-highmem-KUSER_SHARED_DATA-reads.patch` in `Source/Windows/ARM64EC/Module.cpp` (`HandleLowSharedUserDataRead`) and applied it in `engine-recipes/build-fex-arm64ec.sh` so FEX's ARM64EC dispatcher transparently redirects read faults in `[0x7FFE0000, 0x7FFE1000)` to `highmem` `KUSER_SHARED_DATA` at `0x1007FFE0000` (when `0x7FFE0000` is unmapped) before guest exception handlers run.
+  - Added synthetic regression probe `engine-recipes/probes/kuser_shared_data_smoke.c` to `build-probes.sh` and `run-rung0-smoke.sh`, and verified `GenshinImpact.exe` boots on `wine-11.23-arm64ec-fex-r1` (`DXMT` `D3D_FEATURE_LEVEL_11_1`, `Home LoadScene` / `FirstChangeToHomeCallback`) without Rosetta 2 or disabling SIP.
 - **`wine.app` Entitlement Loader & Bottle Engine Switch Staging (`EnvironmentSynthesizer`, `EngineCatalogDownloader`):**
   - Updated `EnvironmentSynthesizer.synthesizeLaunchPlan` to launch `unixLibDir/wine.app/Contents/MacOS/wine` (carrying `com.apple.security.custom-x18-abi-toggle`) as `LaunchPlan.wineExecutableURL` when present.
   - Updated `EngineCatalogDownloader.switchBottleEngine` to pre-stage `xtajit64.dll`, `xtajit.dll`, `libarm64ecfex.dll`, `libwow64fex.dll`, and DXMT `winemetal.dll` into existing bottles and clear stale `winegstreamer.dll` leftovers.

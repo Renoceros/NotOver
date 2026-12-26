@@ -189,6 +189,16 @@ run_probe "1/8 pe_exit64.exe (PE32+ x86_64)" \
   WINEDLLOVERRIDES="mscoree,mshtml="
 PE64_MS="$LAST_PROBE_MS"
 
+KUSER_MS="skipped"
+if [[ -f "$PROBES_DIR/kuser_shared_data_smoke.exe" ]]; then
+  run_probe "1b/8 kuser_shared_data_smoke.exe (x86_64 KUSER_SHARED_DATA 0x7ffe0000)" \
+    "G:\\kuser_shared_data_smoke.exe" \
+    "[PASS] kuser_shared_data" \
+    "$LOGS_DIR/kuser_shared_data_smoke.log" \
+    WINEDLLOVERRIDES="mscoree,mshtml="
+  KUSER_MS="$LAST_PROBE_MS"
+fi
+
 PE32_MS="skipped"
 WOW64_SEH_MS="skipped"
 if [[ "$SUPPORTS_WOW64_32" -eq 1 ]]; then
@@ -319,6 +329,7 @@ echo "  [PASS] RUNG 0 HARDWARE SMOKE GATE PASSED ON APPLE M5"
 echo "------------------------------------------------------------------------"
 printf "  %-42s %8s ms\n" "APFS CoW Bottle Clone (cp -cR):" "$CLONE_MS"
 printf "  %-42s %8s ms\n" "1. pe_exit64.exe (cold wineserver boot):" "$PE64_MS"
+printf "  %-42s %8s ms\n" "1b. kuser_shared_data_smoke.exe:" "$KUSER_MS"
 printf "  %-42s %8s ms\n" "2. pe_exit32.exe (WoW64 warm prefix):" "$PE32_MS"
 printf "  %-42s %8s ms\n" "3. d3d9_smoke.exe (DXVK + KosmicKrisp):" "$D3D9_MS"
 printf "  %-42s %8s ms\n" "4. d3d9_smoke32.exe (WoW64 i386 DXVK):" "$D3D9_32_MS"

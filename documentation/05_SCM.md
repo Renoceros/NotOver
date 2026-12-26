@@ -40,7 +40,7 @@
 
 `NotOver` maintains dual-axis versioning:
 1. **Host Orchestrator SemVer (`vMAJOR.MINOR.PATCH`):** Tags milestones `v0.1.0` (`Rung 1`), `v0.2.0` (`Rung 2`), `v0.3.0` (`Rung 3`), `v0.4.0` (`Rung 4`), and `v1.0.0` (`Rung 5`).
-2. **Engine Bundle Identifier (`<wine-ver>-<profile>-r<build>`):** Current active bundles are `wine-11.23-arm64ec-fex-r1` (`arm64ec-fex`, SHA-256 `ce12eef1ea1a242cd78aecc324b211567f83c52c904b5d8065fae7a9d160bdb5`) and fallback `wine-11.21-osx64-r1` (`x86_64-rosetta-diagnostic`).
+2. **Engine Bundle Identifier (`<wine-ver>-<profile>-r<build>`):** Current active bundles are `wine-11.23-arm64ec-fex-r1` (`arm64ec-fex`, SHA-256 `98ec40f02a6d4ca7c2604102a4326e384a89f98054f59558033f59088c6bf52a`) and fallback `wine-11.21-osx64-r1` (`x86_64-rosetta-diagnostic`).
 
 Release binaries are assembled deterministically via `scripts/bundle-app.sh` (`<short-version> <build-number>`, e.g. `0.3.0-m1 4`) and `scripts/package-dist.sh`, signed with `contracts/entitlements.RuntimeHost.plist` and Developer ID certificates when present, and verified with `codesign --verify --deep --strict`.
 

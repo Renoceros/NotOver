@@ -45,6 +45,12 @@ git -C "$FEX_SRC" clean -fdx -e External -e Source/Common/cpp-optparse -q
 for p in "$PATCH_SOURCE/patches/fex/"*.patch; do
   git -C "$FEX_SRC" apply "$p"
 done
+if compgen -G "$SCRIPT_DIR/patches/fex/"*.patch >/dev/null; then
+  for p in "$SCRIPT_DIR/patches/fex/"*.patch; do
+    echo "[PATCH] Applying local FEX patch $(basename "$p")..."
+    git -C "$FEX_SRC" apply "$p"
+  done
+fi
 
 export PATH="$MINGW_BIN:/opt/homebrew/bin:$PATH"
 JOBS="${JOBS:-$(sysctl -n hw.ncpu)}"
