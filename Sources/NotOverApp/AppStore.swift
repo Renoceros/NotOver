@@ -62,6 +62,7 @@ public final class AppStore {
     public var activeInstallerSessionId: UUID?
     public var pendingImportURL: URL?
     public var liveTelemetry: [UUID: ProcessTelemetrySnapshot] = [:]
+    public var exportedAppShortcuts: [UUID: [URL]] = [:]
     public var consoleEntries: [LogEntry] = []
     public var isConsoleExpanded: Bool = true
     public var isBusy: Bool = false
@@ -104,10 +105,12 @@ public final class AppStore {
             self.engines = discovered.map { DiscoveredEngineItem(manifest: $0.manifest, rootURL: $0.rootURL) }
             self.bottles = try bottleService.listBottles()
             self.games = try await gameStore.listGames()
+            GameIconCache.shared.clearMisses()
             self.steamApps = (try? steamService.discoverInstalledApps()) ?? []
             if selectedGameId == nil {
                 selectedGameId = games.first?.gameId
             }
+            refreshExportedAppShortcuts()
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -576,6 +579,7 @@ public final class AppStore {
             let sharedWithOtherGames = otherGamesCount(sharingBottleWith: game) > 0
             if alsoDeleteBottle && !sharedWithOtherGames {
                 try? bottleService.deleteBottle(id: game.bottleId)
+                removeAppShortcuts(for: game, silent: true)
             }
             if selectedGameId == game.gameId {
                 selectedGameId = nil
@@ -973,10 +977,15 @@ public final class AppStore {
         let lastDirKey = "notover.lastAppExportDirectory"
         var initialDir: URL
         if let savedPath = UserDefaults.standard.string(forKey: lastDirKey),
+           URL(fileURLWithPath: savedPath).lastPathComponent != "NotOver Games",
            fm.fileExists(atPath: savedPath),
            fm.isWritableFile(atPath: savedPath) {
             initialDir = URL(fileURLWithPath: savedPath, isDirectory: true)
         } else {
+            if let savedPath = UserDefaults.standard.string(forKey: lastDirKey),
+               URL(fileURLWithPath: savedPath).lastPathComponent == "NotOver Games" {
+                UserDefaults.standard.removeObject(forKey: lastDirKey)
+            }
             let preferred = AppTrampolineExporter.defaultExportDirectoryURL()
             if (try? fm.createDirectory(at: preferred, withIntermediateDirectories: true)) != nil,
                fm.isWritableFile(atPath: preferred.path) {
@@ -1017,10 +1026,73 @@ public final class AppStore {
             errorMessage = nil
             lastExportedAppURL = exportedURL
             statusMessage = "[EXPORTED] \(exportedURL.lastPathComponent) -> \(destDir.path)"
+            refreshExportedAppShortcuts()
             NSWorkspace.shared.activateFileViewerSelecting([exportedURL])
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    public func exportedAppURLs(for game: GameProfile) -> [URL] {
+        (exportedAppShortcuts[game.gameId] ?? []).filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    public func removeAppShortcuts(for game: GameProfile, silent: Bool = false) {
+        let searchDirs = shortcutSearchDirectories()
+        do {
+            let removed = try AppTrampolineExporter().removeExportedTrampolines(
+                for: game.gameId,
+                searchDirectories: searchDirs,
+                moveToTrash: true
+            )
+            if let last = lastExportedAppURL,
+               removed.contains(where: { $0.standardizedFileURL.path == last.standardizedFileURL.path }) {
+                lastExportedAppURL = nil
+            }
+            refreshExportedAppShortcuts()
+            if !silent {
+                if removed.isEmpty {
+                    statusMessage = "[SHORTCUT] No exported .app shortcut found for '\(game.title)'."
+                } else {
+                    let names = removed.map(\.lastPathComponent).joined(separator: ", ")
+                    statusMessage = "[REMOVED] Moved \(names) to Trash."
+                }
+            }
+        } catch {
+            if !silent {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func refreshExportedAppShortcuts() {
+        let gameIds = games.map(\.gameId)
+        let searchDirs = shortcutSearchDirectories()
+        Task {
+            let map = await Task.detached(priority: .utility) {
+                let exporter = AppTrampolineExporter()
+                var result: [UUID: [URL]] = [:]
+                for id in gameIds {
+                    let urls = exporter.findExportedTrampolines(for: id, searchDirectories: searchDirs)
+                    if !urls.isEmpty {
+                        result[id] = urls
+                    }
+                }
+                return result
+            }.value
+            self.exportedAppShortcuts = map
+        }
+    }
+
+    private func shortcutSearchDirectories() -> [URL] {
+        var extra: [URL] = []
+        if let savedPath = UserDefaults.standard.string(forKey: "notover.lastAppExportDirectory") {
+            extra.append(URL(fileURLWithPath: savedPath, isDirectory: true))
+        }
+        if let lastURL = lastExportedAppURL {
+            extra.append(lastURL.deletingLastPathComponent())
+        }
+        return AppTrampolineExporter.defaultSearchDirectories(extraDirectories: extra)
     }
 
     public func updateGameDetails(
@@ -1030,6 +1102,7 @@ public final class AppStore {
         launchArguments: [String],
         environmentOverrides: [String: String],
         newIconURL: URL?,
+        newIconData: Data? = nil,
         resetCustomIcon: Bool
     ) async {
         do {
@@ -1066,6 +1139,13 @@ public final class AppStore {
                     data,
                     for: game.gameId,
                     fileExtension: newIconURL.pathExtension
+                )
+                updated.customIconPath = savedIconURL.path
+            } else if let newIconData {
+                let savedIconURL = try recipeService.persistCustomIcon(
+                    newIconData,
+                    for: game.gameId,
+                    fileExtension: "png"
                 )
                 updated.customIconPath = savedIconURL.path
             }

@@ -139,6 +139,18 @@ struct SteamBridgesTests {
         #expect(plistText.contains("<key>CFBundleIconFile</key>"))
         #expect(plistText.contains("<string>AppIcon</string>"))
         #expect(plistText.contains("dev.notover.game.factorio-space-age"))
+
+        #expect(AppTrampolineExporter.fallbackUserExportDirectoryURL().lastPathComponent == "Games")
+        let exporter = AppTrampolineExporter()
+        let found = exporter.findExportedTrampolines(for: game.gameId, searchDirectories: [tempOut])
+        #expect(found.map(\.lastPathComponent) == ["Factorio - Space Age.app"])
+        let removed = try exporter.removeExportedTrampolines(
+            for: game.gameId,
+            searchDirectories: [tempOut],
+            moveToTrash: false
+        )
+        #expect(removed.map(\.lastPathComponent) == ["Factorio - Space Age.app"])
+        #expect(!fm.fileExists(atPath: bundleURL.path))
     }
 
     @Test("SteamShimBridge serves session and ping responses over AF_UNIX IPC")

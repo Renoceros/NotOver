@@ -6,6 +6,7 @@ struct LiveConsoleContent: View {
     @Bindable var store: AppStore
     @State private var filterText: String = ""
     @State private var selectedSource: LogStreamSource?
+    @State private var autoScrollEnabled: Bool = true
 
     private var filteredEntries: [LogEntry] {
         let trimmed = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -33,17 +34,46 @@ struct LiveConsoleContent: View {
                 .fixedSize()
                 .help("Filter runtime logs by stream source")
 
-                TextField("Filter logs...", text: $filterText)
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.small)
-                    .frame(minWidth: 160, maxWidth: 240)
-                    .help("Filter console output by keyword or log source (supervisor, stdout, stderr)")
+                HStack(spacing: 6) {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("Filter logs...", text: $filterText)
+                        .textFieldStyle(.plain)
+                        .font(.caption)
+                    if !filterText.isEmpty {
+                        Button {
+                            filterText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .frame(minWidth: 160, maxWidth: 240)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .help("Filter console output by keyword or log source")
 
                 Spacer()
 
                 Text("\(filteredEntries.count) lines")
-                    .font(.caption.monospaced())
+                    .font(.caption.monospacedDigit())
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
                     .foregroundStyle(.secondary)
+
+                Toggle(isOn: $autoScrollEnabled) {
+                    Label("Follow", systemImage: "arrow.down.to.line")
+                        .font(.caption)
+                }
+                .toggleStyle(.button)
+                .controlSize(.small)
+                .help("Automatically scroll to newest log lines")
 
                 Button("Copy") {
                     let text = filteredEntries
@@ -77,11 +107,16 @@ struct LiveConsoleContent: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 3) {
+                        LazyVStack(alignment: .leading, spacing: 4) {
                             ForEach(filteredEntries) { entry in
                                 HStack(alignment: .top, spacing: 8) {
-                                    Text("[\(entry.source.rawValue.uppercased())]")
+                                    Text(shortTag(for: entry.source))
+                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
                                         .foregroundStyle(color(for: entry.source))
+                                        .frame(width: 36, alignment: .center)
+                                        .padding(.vertical, 1)
+                                        .background(color(for: entry.source).opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+
                                     Text(entry.line)
                                         .textSelection(.enabled)
                                 }
@@ -92,15 +127,23 @@ struct LiveConsoleContent: View {
                         }
                         .padding(12)
                     }
-                    .background(Color.black.opacity(0.9))
-                    .foregroundStyle(Color.white.opacity(0.92))
+                    .background(Color(red: 0.05, green: 0.06, blue: 0.08))
+                    .foregroundStyle(Color.white.opacity(0.90))
                     .onChange(of: store.consoleEntries.count) { _, _ in
-                        if let lastId = filteredEntries.last?.id {
+                        if autoScrollEnabled, let lastId = filteredEntries.last?.id {
                             proxy.scrollTo(lastId, anchor: .bottom)
                         }
                     }
                 }
             }
+        }
+    }
+
+    private func shortTag(for source: LogStreamSource) -> String {
+        switch source {
+        case .supervisor: return "SUP"
+        case .stdout: return "OUT"
+        case .stderr: return "ERR"
         }
     }
 

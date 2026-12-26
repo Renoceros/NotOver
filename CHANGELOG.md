@@ -4,15 +4,29 @@ All notable changes to **NotOver** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-27
 
 ### Added
+- **PE & Game-Folder Square Icon Discovery (`PEIconExtractor`, `GameIconView`, `EditGameSheet`):**
+  - Added `Sources/NotOverPE/PEIconExtractor.swift` to extract `RT_GROUP_ICON` + `RT_ICON` payloads directly from PE32/PE32+ `.rsrc` sections so executables without loose image files resolve desktop artwork cleanly.
+  - Upgraded `GameIconCache` to asynchronously scan each game's root folder (climbing past `bin`/`x64` leaf folders safely) for square images (`>= 32px`) via `CGImageSource` headers and added an inline **Found in Game Folder & Executable** picker strip inside `EditGameSheet`.
+- **`.app` Shortcut Lifecycle & Directory Normalization (`AppTrampolineExporter`, `AppStore`, `GamesLibraryView`, `GameInspectorView`):**
+  - Moved the fallback `.app` shortcut directory from `~/Applications/NotOver Games` to `~/Applications/Games` (keeping `/Applications/Games` primary when writable) and migrated stale `notover.lastAppExportDirectory` preferences.
+  - Added `findExportedTrampolines` and `removeExportedTrampolines` plus **Re-export .app Shortcut...**, **Reveal .app Shortcut**, and **Remove .app Shortcut** actions in card menus and the game inspector.
+- **Documentation Wiki, CLI Manual & In-App Help Window (`HelpWikiView`, `documentation/CLI_REFERENCE.md`, `documentation/wiki/`):**
+  - Added comprehensive CLI manual (`documentation/CLI_REFERENCE.md`) and five wiki guides (`documentation/wiki/Home.md`, `GUI-Guide.md`, `CLI-Guide.md`, `Bottles-Engines-and-Graphics.md`, `Troubleshooting-and-FAQ.md`) with links from `README.md` and `documentation/04_USER_GUIDE.md`.
+  - Added native `HelpWikiView` accessible via **Help -> NotOver Help & Wiki** (`Cmd+?`) and **Help -> CLI Command Reference**.
+- **Regular & Advanced Mode UI Refinement (`NotOverApp`, `GamesLibraryView`, `GameInspectorView`, `InfrastructureView`, `EngineCatalogView`, `DiagnosticsView`, `LiveConsoleDrawer`):**
+  - Moved search and filter chips (**All**, **Playing**, **Verified**, `Cmd+F`) into a fixed `.safeAreaInset` library header and moved `StatusBannerStrip` to a bottom overlay so window tab bars and toolbar controls never shift horizontally or vertically across tabs.
+  - Refined Regular Mode cards (`152pt` atmospheric artwork, consumer status labels), welcoming 3-tile `EmptyLibraryStateView`, `196pt` hero `GameInspectorView`, and Advanced Mode telemetry pills, topology badges, KPI tiles, and filterable terminal badges (`SUP`/`OUT`/`ERR`).
 - **Sparkle 2 Auto-Updates & Apple Notarization Pipeline (`Package.swift`, `NotOverApp`, `scripts/`):**
   - Added Sparkle 2 (`2.11.1`, `https://github.com/sparkle-project/Sparkle`) via SwiftPM and `UpdateController` (`@MainActor @Observable` wrapper around `SPUStandardUpdaterController` safely disabled when running outside `.app` bundles).
   - Exposed **Check for Updates...** in the macOS application menu (`CommandGroup(after: .appInfo)`) and a **Software Updates** section inside `NotOverSettingsView` (`Cmd+,`).
   - Added `scripts/sign-notover-app.sh` to sign `Sparkle.framework` helpers (`Downloader.xpc`, `Installer.xpc`, `Updater.app`, `Autoupdate` preserving its identifier entitlement) inside-out before signing `notover` and `NotOver.app` with Hardened Runtime, wired `SUFeedURL` + `SUPublicEDKey` into `scripts/bundle-app.sh`, and added `xcrun notarytool` + `xcrun stapler` + EdDSA `appcast.xml` generation (`sign_update`) to `scripts/package-dist.sh`.
 
 ### Fixed
+- **Card `onHover` Y-Axis Hit-Test Bounds (`GameIconView`, `GamesLibraryView`):**
+  - Bounded `GameArtworkBanner`'s blurred `.scaledToFill().scaleEffect(1.32)` artwork inside `GeometryReader` with `.compositingGroup()` and `.allowsHitTesting(false)`, and switched `GameGridCard` to local `isHovered` state with explicit `.contentShape(...)` before `.onHover` so portrait Steam artwork never steals hover events from rows above.
 - **Games Library Card Layout & Console Picker Overlap (`GamesLibraryView`, `LiveConsoleDrawer`, `DiagnosticsView`):**
   - Moved the **Play / Stop** button cleanly into the card metadata footer so it no longer overlaps centered game artwork on narrow library cards, added an explicit **Stopping** badge, removed the segmented source picker's `maxWidth: 260` clip so **Stderr** is never truncated by **Filter logs...**, and added `stoppingGameIds` progress state to `DiagnosticsView`.
 - **Wine `winhttp` Async `WinHttpCloseHandle` Use-After-Free Crash Across `arm64ec-fex` & `osx64` (`engine-recipes/`, `EngineCatalogDownloader`, `wine-11.23-arm64ec-fex-r1`, `wine-11.21-osx64-r1`):**
