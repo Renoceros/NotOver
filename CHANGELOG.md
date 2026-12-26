@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Fixed
+- **`wine.app` Entitlement Loader & Bottle Engine Switch Staging (`EnvironmentSynthesizer`, `EngineCatalogDownloader`):**
+  - Updated `EnvironmentSynthesizer.synthesizeLaunchPlan` to launch `unixLibDir/wine.app/Contents/MacOS/wine` (carrying `com.apple.security.custom-x18-abi-toggle`) as `LaunchPlan.wineExecutableURL` when present.
+  - Updated `EngineCatalogDownloader.switchBottleEngine` to pre-stage `xtajit64.dll`, `xtajit.dll`, `libarm64ecfex.dll`, `libwow64fex.dll`, and DXMT `winemetal.dll` into existing bottles and clear stale `winegstreamer.dll` leftovers.
 - **macOS 26.0 Engine Bundle ABI Compatibility (`engine-recipes/`, `wine-11.23-arm64ec-fex-r1`):**
   - Pinned `MACOSX_DEPLOYMENT_TARGET=26.0` (`MacOSX26.5.sdk`), `ac_cv_func_pipe2=no`, `vtool` Homebrew dylib `LC_BUILD_VERSION` normalization, and an assembly compatibility gate across `build-wine-arm64ec.sh`, `build-fex-arm64ec.sh`, `build-kosmickrisp.sh`, and `assemble-engine-bundle.sh` so `ntdll.so` and all engine Mach-Os run on macOS 26.0+ without linking macOS 27-only `_pipe2`.
 - **macOS `.app` Shortcut Export (`AppTrampolineExporter`, `NotOverApp`):**

@@ -253,7 +253,7 @@ public struct EnvironmentSynthesizer: Sendable {
             engineId: engine.engineId,
             translationProfile: engine.translationProfile,
             prefixURL: standardizedPrefixURL,
-            wineExecutableURL: resolvedEngine.wineBinaryURL,
+            wineExecutableURL: wineLoaderURL,
             wineserverExecutableURL: resolvedEngine.wineserverBinaryURL,
             targetExecutableURL: resolvedTargetExecutableURL,
             windowsExecutablePath: resolvedWindowsExecutablePath,
