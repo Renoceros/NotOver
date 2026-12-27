@@ -11,6 +11,7 @@ Welcome to the **NotOver** documentation and help wiki. `NotOver` is a zero-VM, 
 | [GUI Guide](./GUI-Guide.md) | Regular Mode vs Advanced Mode, game grid, auto icon discovery, `.app` shortcuts, `.notover` sharing, safe removal. |
 | [CLI Guide](./CLI-Guide.md) | Everyday terminal recipes for installing, tuning Retina DPI, tracing crashes, and scripting `notover`. |
 | [CLI Reference](../CLI_REFERENCE.md) | Exhaustive command, subcommand, flag, and file path reference for `notover`. |
+| [Agent & Codex Optimization](./Agent-Optimization-Guide.md) | How `Verified` works plus schemas, logs, Metal HUD, and tuning loops for AI agents. |
 | [Bottles, Engines & Graphics](./Bottles-Engines-and-Graphics.md) | APFS copy-on-write bottles, `Z:\` quarantine, external SSDs, ARM64EC+FEX vs OSX64, DXMT/DXVK/KosmicKrisp, ShaderVault. |
 | [Troubleshooting & FAQ](./Troubleshooting-and-FAQ.md) | Log inspection, external drive access, 32-bit `i386` titles, DX12 status, anti-cheat boundaries. |
 
