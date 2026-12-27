@@ -91,7 +91,7 @@ All engineering work in **NotOver** is decomposed into atomic, dependency-linked
 | `TASK-501` | Stage 2 | `bridges` | `[DONE]` | Implement `SteamVDFParser` (`appmanifest_*.acf`, `libraryfolders.vdf`, `compatibilitytool.vdf`) with deterministic unit tests against real Steam library fixtures. | `TASK-404` |
 | `TASK-502` | Stage 3 | `bridges` | `[DONE]` | Build open-source **`NotOverSteamShim`** (`notover_steam_shim.c` -> `steam_api64.dll`/`steam_api.dll` + `SteamShimBridge` `AF_UNIX` IPC server, `0 MB` Windows `steamwebhelper.exe` overhead). | `TASK-501` |
 | `TASK-503` | Stage 3 | `bridges` | `[DONE]` | Implement `CompatibilityToolInstaller` (`SteamIntegrationService.registerCompatibilityTool`) registering `NotOver` inside `~/Library/Application Support/Steam/compatibilitytools.d/NotOver/`. | `TASK-502` |
-| `TASK-504` | Stage 3 | `core` | `[DONE]` | Implement `.app` Spotlight/Dock trampoline bundle generator (`AppTrampolineExporter` + `notover export-app`, `~/Applications/NotOver Games/<Title>.app`). | `TASK-503` |
+| `TASK-504` | Stage 3 | `core` | `[DONE]` | Implement `.app` Spotlight/Dock trampoline bundle generator (`AppTrampolineExporter` + `notover export-app`, `/Applications/Games` / `~/Applications/Games/<Title>.app`). | `TASK-503` |
 | `TASK-505` | Stage 4 | `bridges` | `[PENDING]` | **[GATE: Rung 5]** Launch Rung 1–4 games directly from native macOS `Steam.app` Play button; verify Steam Cloud saves, Achievements, Friends lobbies, and `0` orphan processes. | `TASK-503` |
 | `TASK-506` | Stage 6 | `repo` | `[DONE]` | Author `THIRD_PARTY_NOTICES.md`, zero-dependency static landing site (`docs/index.html`), and automated `.dmg` CI/release workflow (`.github/workflows/ci-release.yml`). | `TASK-504`, `TASK-505` |
 
