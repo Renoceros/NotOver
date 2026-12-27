@@ -124,6 +124,7 @@ Most Windows-on-macOS setups force a compromise you cannot inspect, patch, or re
 | **[Agent & Codex Optimization](./documentation/wiki/Agent-Optimization-Guide.md)** | How `Verified` is earned plus logs, JSON schemas, and tuning loops for AI agents |
 | **[CLI Cookbook](./documentation/wiki/CLI-Guide.md)** | Task-oriented CLI recipes for GOG packs, SSD games, DPI, and trace logs |
 | **[Bottles, Engines & Graphics](./documentation/wiki/Bottles-Engines-and-Graphics.md)** | APFS bottles, `Z:\` quarantine, `arm64ec-fex` vs `osx64`, DXMT/MetalFX |
+| **[Roadmap (`v0.5.0 -> v1.0.0`)](./roadmap_v1.0.0.md)** | Completed `v0.5.0` baseline and remaining `M2`/`M3`/`M4` milestones to `v1.0.0` |
 | **[Troubleshooting & FAQ](./documentation/wiki/Troubleshooting-and-FAQ.md)** | Logs, external SSD permissions, SteamStub `exit=53`, `i386` fallback, DX12 limits |
 | **[User Guide](./documentation/04_USER_GUIDE.md)** | Concise step-by-step operating procedures (`SW-STE100`) |
 | **[Architecture & Blueprint](./ARCHITECTURE.md)** | Module topology, process supervision, and lifecycle diagrams |
