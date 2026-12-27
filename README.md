@@ -121,6 +121,7 @@ Most Windows-on-macOS setups force a compromise you cannot inspect, patch, or re
 | **[Wiki Home](./documentation/wiki/Home.md)** | Guided overview across GUI, CLI, engines, and troubleshooting |
 | **[GUI Guide](./documentation/wiki/GUI-Guide.md)** | Regular vs Advanced Mode, icon discovery, `.app` shortcuts, `.notover` sharing |
 | **[CLI Reference (`notover`)](./documentation/CLI_REFERENCE.md)** | Exhaustive command, flag, and workflow reference for Terminal automation |
+| **[Agent & Codex Optimization](./documentation/wiki/Agent-Optimization-Guide.md)** | How `Verified` is earned plus logs, JSON schemas, and tuning loops for AI agents |
 | **[CLI Cookbook](./documentation/wiki/CLI-Guide.md)** | Task-oriented CLI recipes for GOG packs, SSD games, DPI, and trace logs |
 | **[Bottles, Engines & Graphics](./documentation/wiki/Bottles-Engines-and-Graphics.md)** | APFS bottles, `Z:\` quarantine, `arm64ec-fex` vs `osx64`, DXMT/MetalFX |
 | **[Troubleshooting & FAQ](./documentation/wiki/Troubleshooting-and-FAQ.md)** | Logs, external SSD permissions, SteamStub `exit=53`, `i386` fallback, DX12 limits |

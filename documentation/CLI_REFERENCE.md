@@ -270,3 +270,5 @@ notover run "Factorio" --metal-hud
 notover steam install 239030 --qr --title "Papers, Please"
 notover run "Papers, Please" --trace --record-benchmark
 ```
+
+For autonomous Codex / AI agent performance tuning loops, `game.json` / `bottle.json` schemas, and `verified_gold` recording rules, see [wiki/Agent-Optimization-Guide.md](./wiki/Agent-Optimization-Guide.md).
