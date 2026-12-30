@@ -10,7 +10,7 @@
 
 **Zero-VM, 100% Open-Source Windows Game Orchestrator for Apple Silicon macOS.**
 
-[![Release: v0.5.0](https://img.shields.io/badge/Release-v0.5.0-brightgreen.svg)](https://github.com/Renoceros/NotOver/releases/tag/v0.5.0)
+[![Release: v0.5.1](https://img.shields.io/badge/Release-v0.5.1-brightgreen.svg)](https://github.com/Renoceros/NotOver/releases/tag/v0.5.1)
 [![Platform: macOS 26.0+ arm64](https://img.shields.io/badge/Platform-macOS%2026.0%2B%20(Apple%20Silicon)-black.svg)](./ARCHITECTURE.md)
 [![Stack: 100% FOSS](https://img.shields.io/badge/Runtime-100%25%20Open%20Source-success.svg)](./documentation/ENGINE_BUILD_SPEC.md)
 [![Privacy: Zero Telemetry](https://img.shields.io/badge/Privacy-Zero%20Telemetry-informational.svg)](./documentation/01_SRS.md)
@@ -36,7 +36,7 @@ The codebase provides two clean interfaces powered by the same Swift 6 core:
 
 ### Option A: Packaged macOS App (Recommended)
 
-1. Download the Apple Notarized & stapled **`NotOver-0.5.0.dmg`** from [GitHub Releases](https://github.com/Renoceros/NotOver/releases/latest).
+1. Download the Apple Notarized & stapled **`NotOver-0.5.1.dmg`** from [GitHub Releases](https://github.com/Renoceros/NotOver/releases/latest).
 2. Drag `NotOver.app` into `/Applications` and open it.
 3. On first launch, NotOver automatically extracts its bundled FOSS engine (`wine-11.23-arm64ec-fex-r1`) into `~/Library/Application Support/NotOver/Engines/`.
 4. Add a Windows game via **Add Game (`+`)**, **Run Installer** (single or multi-setup Base + DLC), **Steam Depot** (QR login via `DepotDownloader`), or **Import `.notover`**.
@@ -95,7 +95,7 @@ Most Windows-on-macOS setups force a compromise you cannot inspect, patch, or re
 | **Instant Zero-Copy APFS Bottles** | Clones Golden Template Prefixes via `clonefile(2)` in `< 15 ms`, strips `Z:\` (`dosdevices/z:`) by default for host quarantine, and mounts scoped `G:\` / `/Volumes` drives on demand. |
 | **Global Shader Vault** | Shares compiled DXMT, KosmicKrisp, DXVK, and `vkd3d-proton` shader caches outside bottle prefixes so bottle resets keep zero-stutter caches intact. |
 | **Multi-Setup Installers & `.notover` Bundles** | Sequences Base + DLC setups (or unpacks Inno/GOG packs natively with `innoextract`), exports portable `.notover` recipes/archives, and creates/removes `.app` shortcuts in `/Applications/Games` or `~/Applications/Games`. |
-| **CLI + SwiftUI + In-App Help** | Built in **Swift 6** with strict concurrency, an offline **Help & Wiki** viewer (`Cmd+?`), and signed **Sparkle 2** updates (`appcast.xml`). |
+| **CLI + SwiftUI + In-App Help** | Built in **Swift 6** with strict concurrency, an offline **Help & Wiki** viewer (`Cmd+?`), per-bottle **QoL Settings** (mouse sensitivity scaling, multi-monitor targeting/dragging, FPS cap, Metal HUD, Force SDR), and signed **Sparkle 2** updates (`appcast.xml`). |
 
 <div align="center">
   <img src="./docs/resources/02-translation-routing.svg" alt="Static PE Inspection and Graphics Translation Routing" width="840" />

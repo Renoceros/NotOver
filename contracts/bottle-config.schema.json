@@ -80,6 +80,29 @@
         }
       }
     },
+    "qolConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mouseSensitivity": { "type": "number", "minimum": 0.2, "maximum": 3.0, "default": 1.0 },
+        "mouseSensitivityCapturedOnly": { "type": "boolean", "default": true },
+        "disableMouseAcceleration": { "type": "boolean", "default": false },
+        "allowWindowDraggingAcrossMonitors": { "type": "boolean", "default": true },
+        "preventFloatingWhenInactive": { "type": "boolean", "default": true },
+        "displayMonitorPreference": {
+          "type": "string",
+          "enum": ["follow_launch_monitor", "macos_primary", "specific"],
+          "default": "follow_launch_monitor"
+        },
+        "preferredDisplayId": { "type": "integer", "minimum": 1 },
+        "captureDisplaysForFullscreen": { "type": "boolean", "default": false },
+        "allowVerticalSync": { "type": "boolean", "default": true },
+        "preferredMaxFps": { "type": "integer", "minimum": 1 },
+        "forceSdr": { "type": "boolean", "default": false },
+        "macKeyboardShortcuts": { "type": "boolean", "default": false },
+        "keepDisplayAwake": { "type": "boolean", "default": true }
+      }
+    },
     "shaderVaultEnabled": {
       "type": "boolean",
       "default": true,

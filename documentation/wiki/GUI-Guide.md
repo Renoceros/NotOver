@@ -20,7 +20,18 @@ Inside the **Your Games** header bar:
 
 ---
 
-## 2. Game Customization & Automatic Icon Discovery
+## 2. Game Details & QoL Settings
+
+Every game card opens a **Game Details** view showing **Overview**, **Shortcuts & Sharing**, and a **QoL Settings** card (available in both Regular and Advanced Mode):
+
+- **Mouse Sensitivity:** Per-bottle `0.2x – 3.0x` sensitivity slider inside `winemac.drv` without changing macOS cursor speed, with toggles for **Captured camera only** (keeps menus 1:1) and **Linear mouse (no acceleration)** (`MouseSpeed=0`).
+- **Multi-Monitor Placement & Dragging:** Choose **Follow NotOver / Cursor** (opens games on the display where NotOver or the launched `.app` started), **macOS Primary Display**, or a specific monitor. Borderless and fullscreen windows can be moved across monitors via **`Opt+Cmd+Drag`** or **`Window -> Move to Next Display`** (`Cmd+Opt+Ctrl+M`).
+- **Window Mode & Retina HiDPI:** Switch between **App Default**, **Fullscreen (Capture Display)**, and **Virtual Desktop** (`1280×720`, `1600×900`, `1920×1080`), plus toggle **Retina HiDPI (2x)**.
+- **HUD & Frame Rate:** Toggle **Metal Performance HUD** directly in Regular Mode, set **Frame Rate Cap** (`30 / 60 / 90 / 120 FPS` for DXMT & DXVK), **Force SDR**, **VSync**, **Don't float over other apps on Cmd-Tab**, **Mac shortcuts (`⌘=Ctrl, ⌥=Alt`)**, and **Keep display awake while playing**.
+
+---
+
+## 3. Game Customization & Automatic Icon Discovery
 
 Open **Edit Title, Icon & Launch...** from a card's `...` menu, right-click menu, or the game inspector's **Edit** button.
 
@@ -35,7 +46,7 @@ Open **Edit Title, Icon & Launch...** from a card's `...` menu, right-click menu
 
 ---
 
-## 3. Standalone `.app` Shortcuts
+## 4. Standalone `.app` Shortcuts
 
 Create native macOS app bundles for Spotlight, Finder, and **Games**:
 
@@ -45,7 +56,7 @@ Create native macOS app bundles for Spotlight, Finder, and **Games**:
 
 ---
 
-## 4. Sharing `.notover` Bundles
+## 5. Sharing `.notover` Bundles
 
 Choose **Share / Export .notover...** to package:
 - **Recipe Only:** Shares display title, icon, executable path pattern, engine target, Retina DPI, verbs, graphics route, and child-process tracking hints so another Mac pointing to a local/SSD copy gets identical settings.
@@ -53,7 +64,7 @@ Choose **Share / Export .notover...** to package:
 
 ---
 
-## 5. Safe Game Removal
+## 6. Safe Game Removal
 
 Removing a game opens a confirmation dialog protecting your installed files:
 - **Remove from Library Only (Keep Bottle & Files):** Removes the game card while leaving `drive_c/` and bottle configuration intact so you can re-add another executable later.
@@ -61,6 +72,6 @@ Removing a game opens a confirmation dialog protecting your installed files:
 
 ---
 
-## 6. Software Updates
+## 7. Software Updates
 
 Packaged builds include Sparkle 2 automatic update checking. Open **NotOver -> Check for Updates...** or configure background checks under **Settings -> Software Updates**.

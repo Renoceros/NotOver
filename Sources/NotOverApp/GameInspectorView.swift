@@ -62,11 +62,13 @@ struct GameInspectorView: View {
             VStack(alignment: .leading, spacing: 20) {
                 heroBanner
                 if advancedMode {
+                    qolSettingsSection
                     graphicsRoutingSection
                     benchmarkSection
                     technicalDetailsSection
                 } else {
                     standardOverviewSection
+                    qolSettingsSection
                 }
             }
             .padding(24)
@@ -379,6 +381,18 @@ struct GameInspectorView: View {
         }
     }
 
+    @ViewBuilder
+    private var qolSettingsSection: some View {
+        if let bottle {
+            GameQoLSettingsCard(
+                store: store,
+                game: game,
+                bottle: bottle,
+                isRunning: isRunning
+            )
+        }
+    }
+
     private var graphicsRoutingSection: some View {
         InspectorSurfaceCard(title: "Graphics Translation & Display", systemImage: "sparkles.tv") {
             VStack(alignment: .leading, spacing: 14) {
@@ -412,17 +426,11 @@ struct GameInspectorView: View {
                             .frame(minWidth: 220, maxWidth: 320)
                         vulkanIcdPicker
                             .frame(minWidth: 160, maxWidth: 210)
-                        metalHudToggle
-                            .fixedSize()
                     }
 
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 16) {
-                            backendPicker
-                                .frame(maxWidth: 320)
-                            metalHudToggle
-                                .fixedSize()
-                        }
+                        backendPicker
+                            .frame(maxWidth: 320)
                         vulkanIcdPicker
                             .frame(maxWidth: 240)
                     }

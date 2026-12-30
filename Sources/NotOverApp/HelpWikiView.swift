@@ -101,6 +101,12 @@ struct HelpWikiView: View {
                 HelpBullet("NotOver automatically extracts embedded PE icons (.rsrc RT_GROUP_ICON) and scans the game folder for square images.")
                 HelpBullet("Select any thumbnail under Found in Game Folder & Executable or click Choose Image... for a custom file.")
             }
+            HelpCard(title: "QoL Settings (Standard & Advanced View)") {
+                HelpBullet("Adjust per-bottle Mouse Sensitivity (0.2x - 3.0x) without altering macOS cursor speed, with options for Captured Camera Only and Linear Mouse (no acceleration).")
+                HelpBullet("Toggle Apple's Metal Performance HUD, Cap FPS (30/60/90/120 via DXMT/DXVK), or enable Force SDR on XDR screens.")
+                HelpBullet("Multi-monitor: Choose which display games open on (Follow NotOver/Cursor, macOS Primary, or a specific display) and move fullscreen or borderless games between monitors with Opt+Cmd+Drag or Window -> Move to Next Display (Cmd+Opt+Ctrl+M).")
+                HelpBullet("Control Window Mode (App Default, Exclusive Display Fullscreen, or Virtual Desktop) and Retina 2x HiDPI crispness directly in Game Details.")
+            }
             HelpCard(title: "Standalone .app Shortcuts & Safe Deletion") {
                 HelpBullet("Export .app Shortcut... places a native launcher bundle into /Applications/Games (or ~/Applications/Games).")
                 HelpBullet("When present, menus expose Re-export .app Shortcut..., Reveal .app Shortcut, and Remove .app Shortcut.")

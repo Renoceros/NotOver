@@ -93,6 +93,7 @@ public struct RecipeBottleTemplate: Codable, Sendable, Equatable {
     public var shaderVaultEnabled: Bool
     public var preferredEngineId: String?
     public var displayConfig: BottleDisplayConfig
+    public var qolConfig: BottleQoLConfig?
     public var requiredVerbs: [String]
     public var environmentOverrides: [String: String]?
 
@@ -102,6 +103,7 @@ public struct RecipeBottleTemplate: Codable, Sendable, Equatable {
         shaderVaultEnabled: Bool = true,
         preferredEngineId: String? = nil,
         displayConfig: BottleDisplayConfig = BottleDisplayConfig(),
+        qolConfig: BottleQoLConfig? = nil,
         requiredVerbs: [String] = [],
         environmentOverrides: [String: String]? = nil
     ) {
@@ -110,6 +112,7 @@ public struct RecipeBottleTemplate: Codable, Sendable, Equatable {
         self.shaderVaultEnabled = shaderVaultEnabled
         self.preferredEngineId = preferredEngineId
         self.displayConfig = displayConfig
+        self.qolConfig = qolConfig
         self.requiredVerbs = requiredVerbs
         self.environmentOverrides = environmentOverrides
     }

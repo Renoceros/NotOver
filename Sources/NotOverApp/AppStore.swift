@@ -314,7 +314,7 @@ public final class AppStore {
         var (bottle, prefixURL, engine, engineRootURL) = try await resolveInstallerBottle(target: target)
         _ = try? bottleService.syncExternalVolumesIfNeeded(bottle: &bottle, prefixURL: prefixURL)
 
-        if let vcSyncPlan = try? RegistrySynthesizer().prepareWow64VCRuntimeSyncLaunchPlanIfNeeded(
+        if let vcSyncPlan = try? RegistrySynthesizer().prepareBottleRegistrySyncLaunchPlanIfNeeded(
             for: bottle,
             prefixURL: prefixURL,
             engine: engine,
@@ -615,6 +615,25 @@ public final class AppStore {
         }
     }
 
+    public func currentWindowDisplayId() -> UInt32? {
+        let screen = NSApp.keyWindow?.screen
+            ?? NSApp.mainWindow?.screen
+            ?? NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
+        guard let number = screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            return nil
+        }
+        return number.uint32Value
+    }
+
+    public func connectedDisplays() -> [(id: UInt32, name: String)] {
+        NSScreen.screens.compactMap { screen in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                return nil
+            }
+            return (id: number.uint32Value, name: screen.localizedName)
+        }
+    }
+
     public func synthesizePreviewPlan(for game: GameProfile) -> LaunchPlan? {
         guard let (bottle, _, prefixURL) = try? bottleService.loadBottle(id: game.bottleId),
               let engineItem = engines.first(where: { $0.id == bottle.engineId }) else {
@@ -625,7 +644,8 @@ public final class AppStore {
             bottle: bottle,
             prefixURL: prefixURL,
             engine: engineItem.manifest,
-            engineRootURL: engineItem.rootURL
+            engineRootURL: engineItem.rootURL,
+            preferredDisplayId: currentWindowDisplayId()
         )
     }
 
@@ -671,12 +691,14 @@ public final class AppStore {
                     try? await currentGameStore.saveGame(refreshedGame)
                 }
 
+                let launchDisplayId = self.currentWindowDisplayId()
                 let plan = try EnvironmentSynthesizer(paths: currentPaths).synthesizeLaunchPlan(
                     game: activeGame,
                     bottle: bottle,
                     prefixURL: prefixURL,
                     engine: engine,
-                    engineRootURL: engineRootURL
+                    engineRootURL: engineRootURL,
+                    preferredDisplayId: launchDisplayId
                 )
 
                 let resolvedEngine = engine.resolvedPaths(rootDirectory: engineRootURL)
@@ -685,7 +707,7 @@ public final class AppStore {
                     prefixURL: prefixURL,
                     baseEnvironment: plan.environment
                 )
-                if let vcSyncPlan = try? RegistrySynthesizer().prepareWow64VCRuntimeSyncLaunchPlanIfNeeded(
+                if let vcSyncPlan = try? RegistrySynthesizer().prepareBottleRegistrySyncLaunchPlanIfNeeded(
                     for: bottle,
                     prefixURL: prefixURL,
                     engine: engine,
@@ -935,7 +957,20 @@ public final class AppStore {
         }
     }
 
-    public func saveAndApplyBottleConfig(_ updated: BottleConfig) {
+    public func saveAndApplyBottleConfig(_ updated: BottleConfig, syncRegistry: Bool = true) {
+        if let index = bottles.firstIndex(where: { $0.bottleId == updated.bottleId }) {
+            bottles[index] = updated
+        }
+        if !syncRegistry {
+            do {
+                try bottleService.saveBottle(updated)
+                statusMessage = "[SAVED] Bottle QoL settings updated for '\(updated.displayName)'."
+            } catch {
+                self.errorMessage = error.localizedDescription
+            }
+            return
+        }
+
         isBusy = true
         let currentBottleService = self.bottleService
         let currentRegistry = self.engineRegistry
@@ -965,7 +1000,7 @@ public final class AppStore {
                 )
                 _ = try await currentSupervisor.execute(plan: plan)
                 await self.reloadAll()
-                self.statusMessage = "[SAVED] Bottle display & registry applied (DPI \(updated.displayConfig.dpi))."
+                self.statusMessage = "[SAVED] Bottle settings & registry applied (DPI \(updated.displayConfig.dpi))."
             } catch {
                 self.errorMessage = error.localizedDescription
             }
@@ -1556,6 +1591,9 @@ public final class AppStore {
         updated.syncPrimitive = template.syncPrimitive
         updated.shaderVaultEnabled = template.shaderVaultEnabled
         updated.displayConfig = template.displayConfig
+        if let qolTemplate = template.qolConfig {
+            updated.qolConfig = qolTemplate
+        }
         if let envOverrides = template.environmentOverrides {
             updated.environmentOverrides = envOverrides
         }

@@ -129,6 +129,28 @@ struct ContractRoundTripTests {
         #expect(try JSONDecoder().decode(BottleConfig.self, from: bottleData) == bottle)
         #expect(try JSONDecoder().decode(GameProfile.self, from: gameData) == game)
 
+        // Legacy bottle.json without `qolConfig` still decodes cleanly with QoL defaults.
+        let legacyBottleJSON = """
+        {
+          "bottleId": "\(bottleId.uuidString)",
+          "createdAtUtc": "2026-12-01T00:00:00Z",
+          "displayConfig": { "dpi": 192, "retinaMode": true, "virtualDesktop": { "enabled": false } },
+          "displayName": "Legacy Bottle",
+          "engineId": "wine-11.23-arm64ec-fex-r1",
+          "environmentOverrides": {},
+          "installedVerbs": [],
+          "schemaVersion": "1.0.0",
+          "shaderVaultEnabled": true,
+          "syncPrimitive": "msync",
+          "updatedAtUtc": "2026-12-01T00:00:00Z",
+          "windowsVersion": "win10"
+        }
+        """.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(BottleConfig.self, from: legacyBottleJSON)
+        #expect(decodedLegacy.qolConfig.mouseSensitivity == 1.0)
+        #expect(decodedLegacy.qolConfig.allowWindowDraggingAcrossMonitors == true)
+        #expect(decodedLegacy.qolConfig.displayMonitorPreference == .followLaunchMonitor)
+
         // Ensure no unexpected top-level keys violate additionalProperties: false
         let rawGameObject = try #require(JSONSerialization.jsonObject(with: gameData) as? [String: Any])
         let allowedKeys: Set<String> = [

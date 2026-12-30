@@ -79,6 +79,7 @@ public struct NotOverRecipeService: Sendable {
             shaderVaultEnabled: bottle.shaderVaultEnabled,
             preferredEngineId: bottle.engineId,
             displayConfig: bottle.displayConfig,
+            qolConfig: bottle.qolConfig,
             requiredVerbs: bottle.installedVerbs,
             environmentOverrides: bottle.environmentOverrides.isEmpty ? nil : bottle.environmentOverrides
         )
