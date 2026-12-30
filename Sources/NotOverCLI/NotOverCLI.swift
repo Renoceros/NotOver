@@ -599,30 +599,21 @@ struct NotOverCLIEntry {
 
             let bottleConfig: BottleConfig
             if let explicitBottleId = bottleIdOpt {
-                let loaded = try bottleService.loadBottle(id: explicitBottleId)
-                let driveCPrefix = loaded.prefixURL.standardizedFileURL
-                    .appendingPathComponent("drive_c", isDirectory: true).path
-                if !exeURL.path.hasPrefix(driveCPrefix + "/") {
-                    try bottleService.configureGameDriveMapping(
-                        prefixURL: loaded.prefixURL,
-                        driveLetter: "g:",
-                        targetDirectoryURL: exeURL.deletingLastPathComponent()
-                    )
-                    var updated = loaded.config
-                    var mappings = updated.driveMappings ?? [:]
-                    mappings["g:"] = exeURL.deletingLastPathComponent().path
-                    updated.driveMappings = mappings
-                    try bottleService.saveBottle(updated)
-                    bottleConfig = updated
-                } else {
-                    bottleConfig = loaded.config
+                var loaded = try bottleService.loadBottle(id: explicitBottleId)
+                if try bottleService.ensureExecutableDirectoryMappedIfNeeded(
+                    for: exeURL,
+                    bottle: &loaded.config,
+                    prefixURL: loaded.prefixURL
+                ) {
+                    try bottleService.saveBottle(loaded.config)
                 }
+                bottleConfig = loaded.config
             } else {
                 let created = try bottleService.createBottle(
                     displayName: "\(title) Bottle",
                     engine: engine,
                     engineRootURL: engineRoot,
-                    gameDirectoryToMap: exeURL.deletingLastPathComponent()
+                    gameDirectoryToMap: BottleCloneService.inferGameRootDirectory(for: exeURL)
                 )
                 bottleConfig = created.config
             }
@@ -773,6 +764,14 @@ struct NotOverCLIEntry {
                 }
             }
         } else {
+            if let vcSyncPlan = try? RegistrySynthesizer().prepareWow64VCRuntimeSyncLaunchPlanIfNeeded(
+                for: bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRootURL
+            ) {
+                _ = try? await WineProcessSupervisor().execute(plan: vcSyncPlan)
+            }
             for (stepIdx, stepURL) in installerURLs.enumerated() {
                 let prepared = try installerService.synthesizeInstallerLaunchPlan(
                     installerURL: stepURL,
@@ -956,6 +955,14 @@ struct NotOverCLIEntry {
 
         print("[LAUNCH] '\(effectiveGame.title)' via \(engine.engineId) | route=\(plan.graphicsRoute.backend.rawValue) | icd=\(plan.graphicsRoute.vulkanIcd.rawValue)")
         let supervisor = WineProcessSupervisor()
+        if let vcSyncPlan = try? RegistrySynthesizer().prepareWow64VCRuntimeSyncLaunchPlanIfNeeded(
+            for: bottle,
+            prefixURL: prefixURL,
+            engine: engine,
+            engineRootURL: engineRootURL
+        ) {
+            _ = try? await supervisor.execute(plan: vcSyncPlan)
+        }
         let summary = try await supervisor.execute(
             plan: plan,
             logBuffer: logBuffer,
@@ -1010,7 +1017,7 @@ struct NotOverCLIEntry {
             let rest = Array(args.dropFirst())
             guard let appIdStr = rest.first(where: { !$0.hasPrefix("--") }),
                   let appId = Int(appIdStr) else {
-                throw NotOverError.configurationInvalid(reason: "Usage: notover steam install <appid> [--qr | --user <username>]")
+                throw NotOverError.configurationInvalid(reason: "Usage: notover steam install <appid> [--qr | --user <username>] [--bottle <uuid>] [--engine <id>] [--title <title>] [--rung <0..5>]")
             }
 
             let authMode: SteamDepotAuthMode
@@ -1022,9 +1029,44 @@ struct NotOverCLIEntry {
                 authMode = .qrCode
             }
 
-            let destDir = paths.rootURL
+            let explicitBottleId = flagValue("--bottle", in: rest).flatMap(UUID.init(uuidString:))
+            let explicitTitle = flagValue("--title", in: rest)
+            let explicitEngineId = flagValue("--engine", in: rest)
+            let bottleService = BottleCloneService(paths: paths)
+            let registry = EngineRegistryActor(paths: paths)
+
+            let targetBottle: BottleConfig
+            let prefixURL: URL
+            var createdBottleId: UUID?
+            if let explicitBottleId {
+                let loaded = try bottleService.loadBottle(id: explicitBottleId)
+                targetBottle = loaded.config
+                prefixURL = loaded.prefixURL
+            } else {
+                let (engine, engineRoot): (EngineManifest, URL)
+                if let explicitEngineId {
+                    (engine, engineRoot) = try await registry.engine(id: explicitEngineId)
+                } else {
+                    (engine, engineRoot) = try await registry.defaultEngine()
+                }
+                let bottleName = (explicitTitle?.isEmpty == false ? explicitTitle! : "Steam App \(appId)") + " Bottle"
+                let created = try bottleService.createBottle(
+                    displayName: bottleName,
+                    engine: engine,
+                    engineRootURL: engineRoot
+                )
+                targetBottle = created.config
+                prefixURL = created.prefixURL
+                createdBottleId = created.config.bottleId
+            }
+
+            let driveCURL = prefixURL.standardizedFileURL.appendingPathComponent("drive_c", isDirectory: true)
+            let destDir = driveCURL
                 .appendingPathComponent("Games", isDirectory: true)
                 .appendingPathComponent("steam-\(appId)", isDirectory: true)
+                .standardizedFileURL
+            try paths.validateContainment(candidateURL: destDir, inside: driveCURL)
+
             let logBuffer = LogRingBuffer(capacity: 2000)
             let printer = Task {
                 for await entry in await logBuffer.subscribe() {
@@ -1032,27 +1074,46 @@ struct NotOverCLIEntry {
                 }
             }
 
-            let installer = SteamDepotInstaller()
-            let exes = try await installer.downloadWindowsDepot(
-                appId: appId,
-                destinationDirectoryURL: destDir,
-                authMode: authMode,
-                logBuffer: logBuffer
-            )
-            _ = await printer.value
+            let exes: [URL]
+            do {
+                let installer = SteamDepotInstaller()
+                exes = try await installer.downloadWindowsDepot(
+                    appId: appId,
+                    destinationDirectoryURL: destDir,
+                    authMode: authMode,
+                    logBuffer: logBuffer
+                )
+                _ = await printer.value
+            } catch {
+                if let createdBottleId {
+                    try? bottleService.deleteBottle(id: createdBottleId)
+                }
+                await logBuffer.finishAllStreams()
+                _ = await printer.value
+                throw error
+            }
 
-            guard let primaryExe = selectPrimaryExecutable(from: exes) else {
+            let installerService = GameInstallerService(paths: paths)
+            guard let primaryExe = installerService.selectPrimaryExecutable(
+                from: exes,
+                relativeTo: destDir,
+                preferredTitle: explicitTitle
+            ) else {
+                if let createdBottleId {
+                    try? bottleService.deleteBottle(id: createdBottleId)
+                }
                 print("[DOWNLOADED] Depot stored in \(destDir.path), but no .exe was detected.")
                 return
             }
 
-            let title = flagValue("--title", in: rest) ?? primaryExe.deletingPathExtension().lastPathComponent
+            let title = explicitTitle ?? primaryExe.deletingPathExtension().lastPathComponent
             let rung = flagValue("--rung", in: rest).flatMap(Int.init) ?? 1
             try await runGame(
                 args: [
                     "add",
                     "--title", title,
                     "--exe", primaryExe.path,
+                    "--bottle", targetBottle.bottleId.uuidString,
                     "--steam-appid", String(appId),
                     "--rung", String(rung)
                 ],
@@ -1071,18 +1132,6 @@ struct NotOverCLIEntry {
             return nil
         }
         return args[idx + 1]
-    }
-
-    private static func selectPrimaryExecutable(from candidates: [URL]) -> URL? {
-        let filtered = candidates.filter { url in
-            let lower = url.lastPathComponent.lowercased()
-            return !lower.contains("unins")
-                && !lower.contains("crash")
-                && !lower.contains("vc_redist")
-                && !lower.contains("dxsetup")
-                && !lower.contains("unitycrashhandler")
-        }
-        return filtered.first ?? candidates.first
     }
 
     private static func resolveEntitlementsPlist(explicit: URL?) -> URL? {

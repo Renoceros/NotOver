@@ -62,11 +62,13 @@ public struct GameInstallerService: Sendable {
         "dotnet",
         "ndp4",
         "crashhandler",
+        "crashreport",
         "unitycrashhandler",
         "crashpad",
         "backtrace",
         "ueprereq",
         "ue4prereq",
+        "prereq",
         "easyanticheat",
         "battleye",
         "updater",
@@ -256,7 +258,8 @@ public struct GameInstallerService: Sendable {
         let loaderURL = resolved.preferredWineLoaderURL
         var env = resolved.baseRuntimeEnvironment(
             prefixURL: standardizedPrefixURL,
-            syncPrimitive: bottle.syncPrimitive
+            syncPrimitive: bottle.syncPrimitive,
+            wineDebug: "-all,err+module,err+ntoskrnl"
         )
         env["WINEDLLOVERRIDES"] = "mscoree,mshtml="
 
@@ -386,20 +389,94 @@ public struct GameInstallerService: Sendable {
         )
     }
 
-    /// Returns all non-system `.exe` files under `drive_c`, ranked by game relevance.
+    /// Returns all non-system `.exe` files under `drive_c` (plus optional scoped game directories),
+    /// ranked by game relevance.
     public func discoverAllUserExecutables(
         in prefixURL: URL,
+        additionalMappedDirectories: [URL] = [],
         installerURL: URL? = nil,
         preferredTitle: String? = nil
     ) -> [InstallerExecutableCandidate] {
         let snapshot = snapshotDriveCExecutables(prefixURL: prefixURL)
+        var datesByPath = snapshot.executables
+        let fm = FileManager.default
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .contentModificationDateKey]
+
+        for mappedDir in additionalMappedDirectories {
+            let stdDir = mappedDir.standardizedFileURL
+            guard fm.fileExists(atPath: stdDir.path),
+                  let enumerator = fm.enumerator(
+                      at: stdDir,
+                      includingPropertiesForKeys: Array(keys),
+                      options: [.skipsHiddenFiles, .skipsPackageDescendants]
+                  ) else {
+                continue
+            }
+            var scannedCount = 0
+            for case let itemURL as URL in enumerator {
+                scannedCount += 1
+                if scannedCount > 2000 { break }
+                guard let values = try? itemURL.resourceValues(forKeys: keys),
+                      values.isRegularFile == true,
+                      itemURL.pathExtension.lowercased() == "exe" else {
+                    continue
+                }
+                let stdPath = itemURL.standardizedFileURL.path
+                if datesByPath[stdPath] == nil {
+                    datesByPath[stdPath] = values.contentModificationDate ?? Date.distantPast
+                }
+            }
+        }
+
         return rankExecutablePaths(
-            Array(snapshot.executables.keys),
-            datesByPath: snapshot.executables,
+            Array(datesByPath.keys),
+            datesByPath: datesByPath,
             in: prefixURL,
             installerURL: installerURL,
             preferredTitle: preferredTitle
         )
+    }
+
+    /// Chooses the primary game `.exe` from a list of downloaded/installed executables (e.g. Steam depot)
+    /// using recipe hints and relevance scoring so redistributables and crash reporters are skipped.
+    public func selectPrimaryExecutable(
+        from executableURLs: [URL],
+        relativeTo rootURL: URL,
+        preferredTitle: String? = nil,
+        relativePathHint: String? = nil
+    ) -> URL? {
+        guard !executableURLs.isEmpty else { return nil }
+        let stdRoot = rootURL.standardizedFileURL
+        let rootPrefix = stdRoot.path.hasSuffix("/") ? stdRoot.path : "\(stdRoot.path)/"
+
+        if let rawHint = relativePathHint?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawHint.isEmpty {
+            let normalizedHint = rawHint.replacingOccurrences(of: "\\", with: "/").lowercased()
+            if let hinted = executableURLs.first(where: {
+                let p = $0.standardizedFileURL.path.lowercased()
+                return p.hasSuffix("/\(normalizedHint)") || $0.lastPathComponent.lowercased() == normalizedHint
+            }) {
+                return hinted
+            }
+        }
+
+        let fm = FileManager.default
+        var datesByPath: [String: Date] = [:]
+        for url in executableURLs {
+            let stdPath = url.standardizedFileURL.path
+            let attrs = try? fm.attributesOfItem(atPath: stdPath)
+            datesByPath[stdPath] = (attrs?[.modificationDate] as? Date) ?? Date.distantPast
+        }
+
+        let ranked = rankExecutablePaths(
+            Array(datesByPath.keys),
+            datesByPath: datesByPath,
+            in: stdRoot,
+            relativeBasePrefix: rootPrefix,
+            installerURL: nil,
+            preferredTitle: preferredTitle
+        )
+        return ranked.first?.url ?? executableURLs.first
     }
 
     // MARK: - Private Helpers
@@ -408,12 +485,13 @@ public struct GameInstallerService: Sendable {
         _ paths: [String],
         datesByPath: [String: Date],
         in prefixURL: URL,
+        relativeBasePrefix: String? = nil,
         installerURL: URL?,
         preferredTitle: String?
     ) -> [InstallerExecutableCandidate] {
         let fm = FileManager.default
         let driveCURL = prefixURL.standardizedFileURL.appendingPathComponent("drive_c", isDirectory: true)
-        let driveCPrefix = driveCURL.path.hasSuffix("/") ? driveCURL.path : "\(driveCURL.path)/"
+        let driveCPrefix = relativeBasePrefix ?? (driveCURL.path.hasSuffix("/") ? driveCURL.path : "\(driveCURL.path)/")
         let installerStdPath = installerURL?.standardizedFileURL.path
 
         let titleTokens = (preferredTitle ?? "")
@@ -670,13 +748,15 @@ public struct GameInstallerService: Sendable {
         if parts.count >= 2 {
             let parent = parts[parts.count - 2]
             let lowerParent = parent.lowercased()
-            if !["program files", "program files (x86)", "gog games", "games", "bin", "win64", "win32", "binaries", "x64", "x86", "app"].contains(lowerParent) {
+            if !["program files", "program files (x86)", "gog games", "games", "bin", "win64", "win32", "binaries", "x64", "x86", "app"].contains(lowerParent),
+               !(lowerParent.hasPrefix("steam-") && lowerParent.dropFirst(6).allSatisfy(\.isNumber)) {
                 return parent
             }
             if parts.count >= 3 {
                 let grandParent = parts[parts.count - 3]
                 let lowerGrand = grandParent.lowercased()
-                if !["program files", "program files (x86)", "gog games", "games", "bin", "win64", "win32", "binaries", "x64", "x86"].contains(lowerGrand) {
+                if !["program files", "program files (x86)", "gog games", "games", "bin", "win64", "win32", "binaries", "x64", "x86"].contains(lowerGrand),
+                   !(lowerGrand.hasPrefix("steam-") && lowerGrand.dropFirst(6).allSatisfy(\.isNumber)) {
                     return grandParent
                 }
             }

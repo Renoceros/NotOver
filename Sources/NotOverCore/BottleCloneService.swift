@@ -281,7 +281,72 @@ public struct BottleCloneService: Sendable {
         return modified
     }
 
-    /// Maps `g:` to `executableURL`'s parent directory when the executable resides outside `drive_c`
+    /// Infers the logical game root directory for a Windows executable residing outside `drive_c`,
+    /// walking up past nested engine/architecture subdirectories (`Binaries/Win64`, `bin/x64`,
+    /// `Engine/Extras/...`, or `steam-<appId>`) so relative descriptors such as `../../Game.uproject`
+    /// resolve cleanly inside Wine drive mappings.
+    public static func inferGameRootDirectory(for executableURL: URL) -> URL {
+        let fm = FileManager.default
+        let stdExe = executableURL.standardizedFileURL
+        let exeDir = stdExe.deletingLastPathComponent()
+
+        // 1. Existing/legacy external Steam depot root (`.../steam-<appId>/...`).
+        var cursor = exeDir
+        while cursor.path != "/" && !cursor.path.isEmpty {
+            let name = cursor.lastPathComponent.lowercased()
+            if name.hasPrefix("steam-") {
+                let suffix = name.dropFirst(6)
+                if !suffix.isEmpty && suffix.allSatisfy(\.isNumber) {
+                    return cursor
+                }
+            }
+            let parent = cursor.deletingLastPathComponent()
+            if parent == cursor { break }
+            cursor = parent
+        }
+
+        // 2. Unreal Engine layout (`<GameRoot>/<Project>/Binaries/Win64/*-Win64-Shipping.exe` or `<GameRoot>/Engine/...`).
+        let comps = exeDir.pathComponents
+        if let engineIdx = comps.lastIndex(where: { $0.caseInsensitiveCompare("Engine") == .orderedSame }),
+           engineIdx >= 1 {
+            let candidateRoot = URL(fileURLWithPath: NSString.path(withComponents: Array(comps.prefix(engineIdx))))
+                .standardizedFileURL
+            if fm.fileExists(atPath: candidateRoot.appendingPathComponent("Engine", isDirectory: true).path) {
+                return candidateRoot
+            }
+        }
+
+        if comps.count >= 2 {
+            let archFolder = comps[comps.count - 1].lowercased()
+            let binariesFolder = comps[comps.count - 2].lowercased()
+            if binariesFolder == "binaries", ["win64", "win32", "x64", "x86"].contains(archFolder) {
+                let projectDir = exeDir.deletingLastPathComponent().deletingLastPathComponent()
+                let gameRoot = projectDir.deletingLastPathComponent()
+                if fm.fileExists(atPath: gameRoot.appendingPathComponent("Engine", isDirectory: true).path) {
+                    return gameRoot
+                }
+                let hasUProject = ((try? fm.contentsOfDirectory(atPath: projectDir.path)) ?? [])
+                    .contains { $0.lowercased().hasSuffix(".uproject") }
+                if hasUProject
+                    || fm.fileExists(atPath: projectDir.appendingPathComponent("Content", isDirectory: true).path) {
+                    return projectDir
+                }
+            }
+        }
+
+        // 3. Common `<GameRoot>/bin/<arch>/<game>.exe` layout (e.g. Factorio `bin/x64/factorio.exe`).
+        if comps.count >= 2 {
+            let archFolder = comps[comps.count - 1].lowercased()
+            let binFolder = comps[comps.count - 2].lowercased()
+            if binFolder == "bin", ["x64", "x86", "win64", "win32"].contains(archFolder) {
+                return exeDir.deletingLastPathComponent().deletingLastPathComponent()
+            }
+        }
+
+        return exeDir
+    }
+
+    /// Maps `g:` to `executableURL`'s inferred game root directory when the executable resides outside `drive_c`
     /// and is not already covered by an existing scoped drive mapping (such as a mounted SSD folder).
     @discardableResult
     public func ensureExecutableDirectoryMappedIfNeeded(
@@ -296,21 +361,41 @@ public struct BottleCloneService: Sendable {
             externalVolumes: externalVolumes
         )
         let cleanURL = executableURL.standardizedFileURL
+        let exeDir = cleanURL.deletingLastPathComponent()
+        let inferredRoot = Self.inferGameRootDirectory(for: cleanURL)
+
         if EnvironmentSynthesizer.resolveWindowsDosPath(
             for: cleanURL,
             prefixURL: prefixURL,
             driveMappings: bottle.driveMappings
         ) != nil {
+            if inferredRoot != exeDir,
+               let existingG = bottle.driveMappings?["g:"] ?? bottle.driveMappings?["G:"] {
+                let stdExistingG = URL(fileURLWithPath: existingG).standardizedFileURL
+                let rootPrefix = inferredRoot.path.hasSuffix("/") ? inferredRoot.path : "\(inferredRoot.path)/"
+                if stdExistingG == exeDir && stdExistingG.path.hasPrefix(rootPrefix) {
+                    try configureGameDriveMapping(
+                        prefixURL: prefixURL,
+                        driveLetter: "g:",
+                        targetDirectoryURL: inferredRoot
+                    )
+                    var mappings = bottle.driveMappings ?? [:]
+                    mappings.removeValue(forKey: "G:")
+                    mappings["g:"] = inferredRoot.path
+                    bottle.driveMappings = mappings
+                    return true
+                }
+            }
             return modified
         }
-        let exeDir = cleanURL.deletingLastPathComponent()
+
         try configureGameDriveMapping(
             prefixURL: prefixURL,
             driveLetter: "g:",
-            targetDirectoryURL: exeDir
+            targetDirectoryURL: inferredRoot
         )
         var mappings = bottle.driveMappings ?? [:]
-        mappings["g:"] = exeDir.path
+        mappings["g:"] = inferredRoot.path
         bottle.driveMappings = mappings
         modified = true
         return modified

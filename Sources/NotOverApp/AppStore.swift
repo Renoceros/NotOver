@@ -186,7 +186,7 @@ public final class AppStore {
                     engine: enginePair.manifest,
                     engineRootURL: enginePair.rootURL,
                     windowsVersion: recipe?.bottleTemplate.windowsVersion ?? .win10,
-                    gameDirectoryToMap: cleanURL.deletingLastPathComponent()
+                    gameDirectoryToMap: BottleCloneService.inferGameRootDirectory(for: cleanURL)
                 )
                 if let template = recipe?.bottleTemplate {
                     _ = try await applyBottleTemplate(
@@ -313,6 +313,15 @@ public final class AppStore {
         let installerService = GameInstallerService(paths: paths)
         var (bottle, prefixURL, engine, engineRootURL) = try await resolveInstallerBottle(target: target)
         _ = try? bottleService.syncExternalVolumesIfNeeded(bottle: &bottle, prefixURL: prefixURL)
+
+        if let vcSyncPlan = try? RegistrySynthesizer().prepareWow64VCRuntimeSyncLaunchPlanIfNeeded(
+            for: bottle,
+            prefixURL: prefixURL,
+            engine: engine,
+            engineRootURL: engineRootURL
+        ) {
+            _ = try? await supervisor.execute(plan: vcSyncPlan)
+        }
 
         let preSnapshot = installerService.snapshotDriveCExecutables(prefixURL: prefixURL)
         let ts = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
@@ -550,11 +559,20 @@ public final class AppStore {
         bottleId: UUID,
         preferredTitle: String? = nil
     ) -> (prefixURL: URL, candidates: [InstallerExecutableCandidate])? {
-        guard let (_, _, prefixURL) = try? bottleService.loadBottle(id: bottleId) else {
+        guard let (bottle, _, prefixURL) = try? bottleService.loadBottle(id: bottleId) else {
             return nil
         }
+        let homePath = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        let scopedMappedDirs: [URL] = (bottle.driveMappings ?? [:])
+            .values
+            .map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL }
+            .filter { url in
+                let p = url.path
+                return p != "/" && p != homePath && !p.hasPrefix("/Volumes/")
+            }
         let candidates = GameInstallerService(paths: paths).discoverAllUserExecutables(
             in: prefixURL,
+            additionalMappedDirectories: scopedMappedDirs,
             preferredTitle: preferredTitle
         )
         return (prefixURL, candidates)
@@ -667,6 +685,14 @@ public final class AppStore {
                     prefixURL: prefixURL,
                     baseEnvironment: plan.environment
                 )
+                if let vcSyncPlan = try? RegistrySynthesizer().prepareWow64VCRuntimeSyncLaunchPlanIfNeeded(
+                    for: bottle,
+                    prefixURL: prefixURL,
+                    engine: engine,
+                    engineRootURL: engineRootURL
+                ) {
+                    _ = try? await currentSupervisor.execute(plan: vcSyncPlan)
+                }
 
                 let ts = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
                 let logURL = currentPaths.logsDirURL.appendingPathComponent("\(ts)-\(game.gameId.uuidString).log")
@@ -793,6 +819,8 @@ public final class AppStore {
         appId: Int,
         title: String,
         ladderRung: Int,
+        existingBottleId: UUID? = nil,
+        engineId: String? = nil,
         recipe: NotOverRecipe? = nil,
         iconData: Data? = nil,
         launchAfterInstall: Bool = false
@@ -803,10 +831,6 @@ public final class AppStore {
         errorMessage = nil
         statusMessage = "[STEAM] Starting DepotDownloader QR session for AppID \(appId)..."
 
-        let destDir = paths.rootURL
-            .appendingPathComponent("Games", isDirectory: true)
-            .appendingPathComponent("steam-\(appId)", isDirectory: true)
-
         Task {
             defer { self.isBusy = false }
             let logBuffer = LogRingBuffer(capacity: 2000)
@@ -816,7 +840,35 @@ public final class AppStore {
                 }
             }
 
+            var createdBottleId: UUID?
             do {
+                let effectiveTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let bottleTarget: InstallerBottleTarget
+                if let existingBottleId {
+                    bottleTarget = .existingBottle(bottleId: existingBottleId)
+                } else {
+                    let preferredEngine = engineId ?? recipe?.bottleTemplate.preferredEngineId
+                    let bottleName = effectiveTitle.isEmpty ? "Steam App \(appId) Bottle" : "\(effectiveTitle) Bottle"
+                    bottleTarget = .newBottle(
+                        name: bottleName,
+                        engineId: preferredEngine,
+                        windowsVersion: recipe?.bottleTemplate.windowsVersion ?? .win10
+                    )
+                }
+
+                let resolved = try await resolveInstallerBottle(target: bottleTarget)
+                if existingBottleId == nil {
+                    createdBottleId = resolved.bottle.bottleId
+                }
+
+                let driveCURL = resolved.prefixURL.standardizedFileURL
+                    .appendingPathComponent("drive_c", isDirectory: true)
+                let destDir = driveCURL
+                    .appendingPathComponent("Games", isDirectory: true)
+                    .appendingPathComponent("steam-\(appId)", isDirectory: true)
+                    .standardizedFileURL
+                try paths.validateContainment(candidateURL: destDir, inside: driveCURL)
+
                 let installer = SteamDepotInstaller()
                 let exes = try await installer.downloadWindowsDepot(
                     appId: appId,
@@ -826,23 +878,29 @@ public final class AppStore {
                 )
                 _ = await forwardTask.value
 
-                let filtered = exes.filter {
-                    let n = $0.lastPathComponent.lowercased()
-                    return !n.contains("unins") && !n.contains("crash") && !n.contains("vc_redist")
-                }
-                let preferredRel = recipe?.acquisition.relativeExecutablePath?.lowercased()
-                let matchedByRecipe = preferredRel.flatMap { rel in
-                    filtered.first { $0.path.lowercased().hasSuffix("/\(rel)") || $0.lastPathComponent.lowercased() == rel }
-                }
-                guard let chosenExe = matchedByRecipe ?? filtered.first ?? exes.first else {
+                let installerService = GameInstallerService(paths: paths)
+                guard let chosenExe = installerService.selectPrimaryExecutable(
+                    from: exes,
+                    relativeTo: destDir,
+                    preferredTitle: effectiveTitle.isEmpty ? nil : effectiveTitle,
+                    relativePathHint: recipe?.acquisition.relativeExecutablePath
+                ) else {
+                    if let createdBottleId {
+                        try? bottleService.deleteBottle(id: createdBottleId)
+                    }
                     self.errorMessage = "Depot downloaded to \(destDir.path), but no .exe binary was found."
                     return
                 }
 
+                let finalTitle = effectiveTitle.isEmpty
+                    ? chosenExe.deletingPathExtension().lastPathComponent
+                    : effectiveTitle
+
                 await self.addGame(
-                    title: title.isEmpty ? chosenExe.deletingPathExtension().lastPathComponent : title,
+                    title: finalTitle,
                     executableURL: chosenExe,
-                    engineId: nil,
+                    engineId: resolved.engine.engineId,
+                    existingBottleId: resolved.bottle.bottleId,
                     steamAppId: appId,
                     ladderRung: ladderRung,
                     recipe: recipe,
@@ -850,6 +908,9 @@ public final class AppStore {
                     launchAfterAdd: launchAfterInstall
                 )
             } catch {
+                if let createdBottleId {
+                    try? bottleService.deleteBottle(id: createdBottleId)
+                }
                 await logBuffer.finishAllStreams()
                 _ = await forwardTask.value
                 self.errorMessage = error.localizedDescription

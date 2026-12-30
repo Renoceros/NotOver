@@ -747,6 +747,59 @@ struct NotOverCoreTests {
         #expect(reg2.contains("\"RetinaMode\"=\"N\""))
         #expect(reg2.contains("\"LogPixels\"=dword:00000060"))
         #expect(reg2.contains("\"Desktop\"=-"))
+        #expect(reg2.contains("[HKEY_LOCAL_MACHINE\\SOFTWARE\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64]"))
+        #expect(reg2.contains("[HKEY_LOCAL_MACHINE\\SOFTWARE\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86]"))
+        #expect(reg2.contains("\"Installed\"=dword:00000001"))
+    }
+
+    @Test("RegistrySynthesizer detects missing Wow64 VC++ runtime keys on arm64ec and prepares sync plan once")
+    func syncsWow64VCRuntimeKeysWhenMissing() async throws {
+        try await withTemporaryAppPaths { _, sandboxURL in
+            let fm = FileManager.default
+            let synth = RegistrySynthesizer()
+            let prefixURL = sandboxURL.appendingPathComponent("Prefix", isDirectory: true)
+            try fm.createDirectory(at: prefixURL.appendingPathComponent("drive_c/windows/system32", isDirectory: true), withIntermediateDirectories: true)
+
+            let engineRoot = sandboxURL.appendingPathComponent("Engine", isDirectory: true)
+            let engine = makeTestEngineManifest(engineId: "wine-11.23-arm64ec-fex-r1", profile: .arm64ecFex)
+            let bottle = BottleConfig(displayName: "HYP", engineId: engine.engineId)
+
+            #expect(!synth.hasWow64VCRuntimeRegistration(in: prefixURL))
+            let syncPlan = try synth.prepareWow64VCRuntimeSyncLaunchPlanIfNeeded(
+                for: bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRoot
+            )
+            #expect(syncPlan != nil)
+            #expect(syncPlan?.arguments.contains("C:\\windows\\temp\\notover-display.reg") == true)
+
+            let installerDummy = sandboxURL.appendingPathComponent("setup.exe")
+            try Data("MZ".utf8).write(to: installerDummy)
+            var mutableBottle = bottle
+            let installerPrepared = try GameInstallerService().synthesizeInstallerLaunchPlan(
+                installerURL: installerDummy,
+                bottle: &mutableBottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRoot
+            )
+            #expect(installerPrepared.plan.environment["WINEDEBUG"] == "-all,err+module,err+ntoskrnl")
+
+            let sysReg = """
+            WINE REGISTRY Version 2
+            [Software\\\\Wow6432Node\\\\Microsoft\\\\VisualStudio\\\\14.0\\\\VC\\\\Runtimes\\\\x64] 1796025609
+            "Installed"=dword:00000001
+            """
+            try sysReg.write(to: prefixURL.appendingPathComponent("system.reg"), atomically: true, encoding: .utf8)
+            #expect(synth.hasWow64VCRuntimeRegistration(in: prefixURL))
+            #expect(try synth.prepareWow64VCRuntimeSyncLaunchPlanIfNeeded(
+                for: bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRoot
+            ) == nil)
+        }
     }
 
     @Test("DependencyVerbInstaller resolves catalog verbs, verifies SHA-256 cache, and builds LaunchPlan")
@@ -1420,6 +1473,90 @@ struct NotOverCoreTests {
             #expect(msiPrepared.plan.wineExecutableURL == appBinary)
             #expect(msiPrepared.plan.targetExecutableURL == appBinary)
             #expect(msiPrepared.plan.environment["WINELOADER"] == appBinary.path)
+        }
+    }
+
+    @Test("BottleCloneService infers Unreal/nested game roots and upgrades narrow g: mappings")
+    func infersUnrealAndNestedGameRootsForGDrive() async throws {
+        try await withTemporaryAppPaths { paths, sandboxURL in
+            let fm = FileManager.default
+            let ueRoot = sandboxURL.appendingPathComponent("LibrarianGame", isDirectory: true)
+            let engineDir = ueRoot.appendingPathComponent("Engine/Extras/Redist/en-us", isDirectory: true)
+            let projectDir = ueRoot.appendingPathComponent("Librarian", isDirectory: true)
+            let binDir = projectDir.appendingPathComponent("Binaries/Win64", isDirectory: true)
+            try fm.createDirectory(at: engineDir, withIntermediateDirectories: true)
+            try fm.createDirectory(at: binDir, withIntermediateDirectories: true)
+            try Data("{}".utf8).write(to: projectDir.appendingPathComponent("Librarian.uproject"))
+            let shippingExe = binDir.appendingPathComponent("Librarian-Win64-Shipping.exe")
+            try Data("MZ".utf8).write(to: shippingExe)
+
+            #expect(BottleCloneService.inferGameRootDirectory(for: shippingExe).standardizedFileURL == ueRoot.standardizedFileURL)
+
+            // Narrow g: pointing only to Binaries/Win64 is upgraded to ueRoot so ../../Librarian.uproject resolves.
+            let prefixURL = sandboxURL.appendingPathComponent("Bottle/prefix", isDirectory: true)
+            try fm.createDirectory(at: prefixURL.appendingPathComponent("drive_c", isDirectory: true), withIntermediateDirectories: true)
+            let service = BottleCloneService(paths: paths)
+            var bottle = BottleConfig(
+                displayName: "Librarian",
+                engineId: "wine-11.23-arm64ec-fex-r1",
+                driveMappings: ["g:": binDir.standardizedFileURL.path]
+            )
+            let upgraded = try service.ensureExecutableDirectoryMappedIfNeeded(
+                for: shippingExe,
+                bottle: &bottle,
+                prefixURL: prefixURL,
+                externalVolumes: []
+            )
+            #expect(upgraded)
+            #expect(bottle.driveMappings?["g:"] == ueRoot.standardizedFileURL.path)
+            #expect(EnvironmentSynthesizer.resolveWindowsDosPath(
+                for: shippingExe,
+                prefixURL: prefixURL,
+                driveMappings: bottle.driveMappings
+            ) == "G:\\Librarian\\Binaries\\Win64\\Librarian-Win64-Shipping.exe")
+
+            // Single-directory standalone executables remain mapped to their immediate parent.
+            let flatDir = sandboxURL.appendingPathComponent("FlatGame", isDirectory: true)
+            try fm.createDirectory(at: flatDir, withIntermediateDirectories: true)
+            let flatExe = flatDir.appendingPathComponent("Game.exe")
+            try Data("MZ".utf8).write(to: flatExe)
+            #expect(BottleCloneService.inferGameRootDirectory(for: flatExe).standardizedFileURL == flatDir.standardizedFileURL)
+        }
+    }
+
+    @Test("GameInstallerService selects game binary over prereqs/crash reporters and detects Steam depot files in bottle")
+    func selectsSteamDepotPrimaryExeAndDiscoversInBottle() async throws {
+        try await withTemporaryAppPaths { paths, sandboxURL in
+            let fm = FileManager.default
+            let prefixURL = sandboxURL.appendingPathComponent("Bottle/prefix", isDirectory: true)
+            let depotDir = prefixURL.appendingPathComponent("drive_c/Games/steam-999999", isDirectory: true)
+            let redistDir = depotDir.appendingPathComponent("Engine/Extras/Redist/en-us", isDirectory: true)
+            let crashDir = depotDir.appendingPathComponent("Engine/Binaries/Win64", isDirectory: true)
+            let gameBinDir = depotDir.appendingPathComponent("Librarian/Binaries/Win64", isDirectory: true)
+
+            for dir in [redistDir, crashDir, gameBinDir] {
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            }
+
+            let prereqExe = redistDir.appendingPathComponent("UEPrereqSetup_x64.exe")
+            let crashExe = crashDir.appendingPathComponent("CrashReportClient.exe")
+            let gameExe = gameBinDir.appendingPathComponent("Librarian-Win64-Shipping.exe")
+            try Data("MZ".utf8).write(to: prereqExe)
+            try Data("MZ".utf8).write(to: crashExe)
+            try Data(repeating: 0x4D, count: 600_000).write(to: gameExe)
+
+            let service = GameInstallerService(paths: paths)
+            let selected = service.selectPrimaryExecutable(
+                from: [crashExe, prereqExe, gameExe],
+                relativeTo: depotDir,
+                preferredTitle: "Librarian"
+            )
+            #expect(selected?.standardizedFileURL == gameExe.standardizedFileURL)
+
+            let discovered = service.discoverAllUserExecutables(in: prefixURL, preferredTitle: "Librarian")
+            #expect(discovered.first?.url.standardizedFileURL == gameExe.standardizedFileURL)
+            #expect(discovered.first(where: { $0.url.standardizedFileURL == prereqExe.standardizedFileURL })?.isLikelyGameExecutable == false)
+            #expect(discovered.first(where: { $0.url.standardizedFileURL == crashExe.standardizedFileURL })?.isLikelyGameExecutable == false)
         }
     }
 }
