@@ -379,6 +379,38 @@ do
 done
 
 echo "[STEP 8] Installing Engine Bundle to $FINAL_BUNDLE_DIR..."
+if [[ "$ENGINE_ARCH" == "arm64ec" && -f "$STAGE_ROOT/wine/share/wine/wine.inf" ]]; then
+  python3 - "$STAGE_ROOT/wine/share/wine/wine.inf" <<'PY'
+import pathlib, sys
+
+inf_path = pathlib.Path(sys.argv[1])
+text = inf_path.read_text(encoding="utf-8", errors="replace")
+if "VCRuntime.Wow64.ntarm64" not in text:
+    anchor1 = "    VCRuntime.ntarm64,\\\n"
+    if anchor1 in text:
+        text = text.replace(anchor1, anchor1 + "    VCRuntime.Wow64.ntarm64,\\\n", 1)
+    anchor2 = "[RegisterDllsSection]\n"
+    section = (
+        "[VCRuntime.Wow64.ntarm64]\n"
+        "HKLM,SOFTWARE\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64,\"Bld\",0x10003,0x00008d97\n"
+        "HKLM,SOFTWARE\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64,\"Installed\",0x10003,0x00000001\n"
+        "HKLM,SOFTWARE\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64,\"Major\",0x10003,0x0000000e\n"
+        "HKLM,SOFTWARE\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64,\"Minor\",0x10003,0x00000033\n"
+        "HKLM,SOFTWARE\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64,\"Rbld\",0x10003,0x00000000\n"
+        "HKLM,SOFTWARE\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64,\"Version\",2,\"14.51.36247.00\"\n"
+        "HKLM,SOFTWARE\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86,\"Bld\",0x10003,0x00008d97\n"
+        "HKLM,SOFTWARE\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86,\"Installed\",0x10003,0x00000001\n"
+        "HKLM,SOFTWARE\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86,\"Major\",0x10003,0x0000000e\n"
+        "HKLM,SOFTWARE\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86,\"Minor\",0x10003,0x00000033\n"
+        "HKLM,SOFTWARE\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86,\"Rbld\",0x10003,0x00000000\n"
+        "HKLM,SOFTWARE\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86,\"Version\",2,\"14.51.36247.00\"\n\n"
+    )
+    if anchor2 in text:
+        text = text.replace(anchor2, section + anchor2, 1)
+    inf_path.write_text(text, encoding="utf-8")
+    print("  [PASS] Seeded VCRuntime.Wow64.ntarm64 into wine.inf for highmem arm64ec prefixes.")
+PY
+fi
 rm -rf "$FINAL_BUNDLE_DIR"
 mv "$STAGE_ROOT" "$FINAL_BUNDLE_DIR"
 

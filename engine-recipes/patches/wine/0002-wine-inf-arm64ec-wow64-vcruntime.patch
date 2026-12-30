@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: NotOver Contributors <dev@notover.local>
+Date: Wed, 30 Dec 2026 09:20:00 +0700
+Subject: [PATCH] wine.inf: Mirror VC 2015-2022 runtime keys into Wow6432Node on arm64ec
+
+In highmem ARM64EC macOS builds (WINE_HIGH_USER_SHARED_DATA), 32-bit
+syswow64/rundll32.exe cannot execute during wineboot --init, so
+[Wow64Install.ntx86] does not populate HKLM\SOFTWARE\Wow6432Node\
+Microsoft\VisualStudio\14.0\VC\Runtimes\{x64,x86}. Installers that check
+that key (e.g. HoYoPlay) then attempt to spawn 32-bit vc_redist.x64.exe
+stubs, which fail with STATUS_INVALID_PARAMETER (c000000d).
+
+Register [VCRuntime.Wow64.ntarm64] directly in [DefaultInstall.ntarm64].
+---
+ loader/wine.inf.in | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/loader/wine.inf.in b/loader/wine.inf.in
+index 1111111111..2222222222 100644
+--- a/loader/wine.inf.in
++++ b/loader/wine.inf.in
+@@ -106,6 +106,7 @@ AddReg=\
+     CurrentVersionWow64.ntarm64,\
+     VCRuntime.ntamd64,\
+     VCRuntime.ntarm64,\
++    VCRuntime.Wow64.ntarm64,\
+     VersionInfo
+ 
+ [BaseWow64Install]
+@@ -688,6 +689,22 @@ HKLM,SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x86,"Minor",0x10003,0x000
+ HKLM,SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x86,"Rbld",0x10003,0x00000000
+ HKLM,SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x86,"Version",2,"14.51.36247.00"
+ 
++[VCRuntime.Wow64.ntarm64]
++HKLM,SOFTWARE\Wow6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x64,"Bld",0x10003,0x00008d97
++HKLM,SOFTWARE\Wow6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x64,"Installed",0x10003,0x00000001
++HKLM,SOFTWARE\Wow6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x64,"Major",0x10003,0x0000000e
++HKLM,SOFTWARE\Wow6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x64,"Minor",0x10003,0x00000033
++HKLM,SOFTWARE\Wow6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x64,"Rbld",0x10003,0x00000000
++HKLM,SOFTWARE\Wow6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x64,"Version",2,"14.51.36247.00"
++HKLM,SOFTWARE\Wow6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x86,"Bld",0x10003,0x00008d97
++HKLM,SOFTWARE\Wow6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x86,"Installed",0x10003,0x00000001
++HKLM,SOFTWARE\Wow6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x86,"Major",0x10003,0x0000000e
++HKLM,SOFTWARE\Wow6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x86,"Minor",0x10003,0x00000033
++HKLM,SOFTWARE\Wow6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x86,"Rbld",0x10003,0x00000000
++HKLM,SOFTWARE\Wow6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x86,"Version",2,"14.51.36247.00"
++
+ [RegisterDllsSection]
+ ;;some dlls have to be registered first
+ 11,,shell32.dll,1
+-- 
+2.54.0

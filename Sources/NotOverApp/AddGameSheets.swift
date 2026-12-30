@@ -284,13 +284,14 @@ struct InstallSteamDepotSheet: View {
     @State private var appIdText: String = "239030"
     @State private var title: String = "Papers, Please"
     @State private var ladderRung: Int = 1
+    @State private var selectedBottleId: String = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Install Windows Steam Depot (Zero-Bloat QR Flow)")
                 .font(.title3.bold())
 
-            Text("Downloads the Windows game depot directly into an isolated NotOver directory via open-source DepotDownloader (arm64). Your native macOS Steam installs remain completely untouched. Scan the QR code shown in the Live Console Drawer with your Steam Mobile App.")
+            Text("Downloads the Windows game depot directly into an isolated bottle's drive_c/Games/ folder via open-source DepotDownloader (arm64). Your native macOS Steam installs remain completely untouched. Scan the QR code shown in the Live Console Drawer with your Steam Mobile App.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -312,6 +313,19 @@ struct InstallSteamDepotSheet: View {
                     TextField("", text: $title, prompt: Text("Display title in library"))
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                GridRow {
+                    Text("Target Bottle")
+                        .foregroundStyle(.secondary)
+                    Picker("", selection: $selectedBottleId) {
+                        Text("Create New Isolated Bottle").tag("")
+                        ForEach(store.bottles) { bottle in
+                            Text("\(bottle.displayName) (\(bottle.engineId))").tag(bottle.bottleId.uuidString)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help("Save Steam game files directly into a new bottle's drive_c or share an existing bottle")
                 }
                 GridRow {
                     Text("Ladder Rung")
@@ -357,7 +371,8 @@ struct InstallSteamDepotSheet: View {
                         store.installSteamWindowsDepot(
                             appId: appId,
                             title: title,
-                            ladderRung: ladderRung
+                            ladderRung: ladderRung,
+                            existingBottleId: UUID(uuidString: selectedBottleId)
                         )
                         dismiss()
                     }
