@@ -8,6 +8,14 @@ public struct RegistrySynthesizer: Sendable {
         let clampedDpi = max(96, min(384, config.displayConfig.dpi))
         let dpiHex = String(format: "%08x", clampedDpi)
         let retinaValue = config.displayConfig.retinaMode ? "Y" : "N"
+        let qol = config.qolConfig
+        let vsyncValue = qol.allowVerticalSync ? "Y" : "N"
+        let captureFullscreenValue = qol.captureDisplaysForFullscreen ? "Y" : "N"
+        let movableValue = qol.allowWindowDraggingAcrossMonitors ? "N" : "Y"
+        let macModifierValue = qol.macKeyboardShortcuts ? "Y" : "N"
+        let sensScaleStr = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), qol.clampedMouseSensitivity)
+        let sensCapturedValue = qol.mouseSensitivityCapturedOnly ? "Y" : "N"
+        let winMouseSensitivity = max(1, min(20, Int((qol.clampedMouseSensitivity * 10.0).rounded())))
 
         var lines: [String] = [
             "Windows Registry Editor Version 5.00",
@@ -17,12 +25,54 @@ public struct RegistrySynthesizer: Sendable {
             "",
             "[HKEY_CURRENT_USER\\Software\\Wine\\Mac Driver]",
             "\"RetinaMode\"=\"\(retinaValue)\"",
-            "\"AllowVerticalSync\"=\"Y\"",
+            "\"AllowVerticalSync\"=\"\(vsyncValue)\"",
+            "\"CaptureDisplaysForFullscreen\"=\"\(captureFullscreenValue)\"",
+            "\"AllowImmovableWindows\"=\"\(movableValue)\"",
+            "\"CursorClippingLocksWindows\"=\"\(movableValue)\"",
+            "\"LeftCommandIsCtrl\"=\"\(macModifierValue)\"",
+            "\"RightCommandIsCtrl\"=\"\(macModifierValue)\"",
+            "\"LeftOptionIsAlt\"=\"\(macModifierValue)\"",
+            "\"RightOptionIsAlt\"=\"\(macModifierValue)\"",
+            "\"MouseSensitivityScale\"=\"\(sensScaleStr)\"",
+            "\"MouseSensitivityCapturedOnly\"=\"\(sensCapturedValue)\""
+        ]
+
+        if qol.preventFloatingWhenInactive {
+            lines.append("\"WindowsFloatWhenInactive\"=\"none\"")
+        } else {
+            lines.append("\"WindowsFloatWhenInactive\"=-")
+        }
+
+        if qol.displayMonitorPreference == .specific, let displayId = qol.preferredDisplayId, displayId > 0 {
+            lines.append("\"PreferredDisplayID\"=\"\(displayId)\"")
+        } else {
+            lines.append("\"PreferredDisplayID\"=-")
+        }
+
+        lines.append(contentsOf: [
             "",
             "[HKEY_CURRENT_USER\\Control Panel\\Desktop]",
             "\"LogPixels\"=dword:\(dpiHex)",
-            ""
-        ]
+            "",
+            "[HKEY_CURRENT_USER\\Control Panel\\Mouse]",
+            "\"MouseSensitivity\"=\"\(winMouseSensitivity)\""
+        ])
+
+        if qol.disableMouseAcceleration {
+            lines.append(contentsOf: [
+                "\"MouseSpeed\"=\"0\"",
+                "\"MouseThreshold1\"=\"0\"",
+                "\"MouseThreshold2\"=\"0\"",
+                ""
+            ])
+        } else {
+            lines.append(contentsOf: [
+                "\"MouseSpeed\"=\"1\"",
+                "\"MouseThreshold1\"=\"6\"",
+                "\"MouseThreshold2\"=\"10\"",
+                ""
+            ])
+        }
 
         let vd = config.displayConfig.virtualDesktop
         if vd.enabled, let width = vd.width, let height = vd.height, width >= 640, height >= 480 {
@@ -92,6 +142,17 @@ public struct RegistrySynthesizer: Sendable {
         return section.contains("\"Installed\"=dword:00000001")
     }
 
+    /// Returns `true` when `user.reg` inside `prefixURL` has NotOver's Mac Driver QoL defaults synced
+    /// (specifically `AllowImmovableWindows` / `CursorClippingLocksWindows` for multi-monitor dragging).
+    public func hasMacDriverQoLRegistration(in prefixURL: URL) -> Bool {
+        let userRegURL = prefixURL.standardizedFileURL.appendingPathComponent("user.reg", isDirectory: false)
+        guard let content = try? String(contentsOf: userRegURL, encoding: .utf8) else {
+            return false
+        }
+        return content.contains("\"AllowImmovableWindows\"=")
+            && content.contains("\"CursorClippingLocksWindows\"=")
+    }
+
     /// Writes `notover-display.reg` and returns a `regedit /S` LaunchPlan when the bottle is an
     /// ARM64EC/FEX prefix missing the `Wow6432Node` VC++ runtime registration.
     public func prepareWow64VCRuntimeSyncLaunchPlanIfNeeded(
@@ -111,6 +172,30 @@ public struct RegistrySynthesizer: Sendable {
             engine: engine,
             engineRootURL: engineRootURL,
             title: "Sync Wow64 VC++ Runtime Keys"
+        )
+    }
+
+    /// Writes `notover-display.reg` and returns a `regedit /S` LaunchPlan when the bottle needs
+    /// either its ARM64EC `Wow6432Node` VC++ runtime registration or Mac Driver QoL defaults synced.
+    public func prepareBottleRegistrySyncLaunchPlanIfNeeded(
+        for config: BottleConfig,
+        prefixURL: URL,
+        engine: EngineManifest,
+        engineRootURL: URL
+    ) throws -> LaunchPlan? {
+        let needsWow64Vc = engine.translationProfile == .arm64ecFex
+            && !hasWow64VCRuntimeRegistration(in: prefixURL)
+        let needsQoLSync = !hasMacDriverQoLRegistration(in: prefixURL)
+        guard needsWow64Vc || needsQoLSync else {
+            return nil
+        }
+        _ = try writeRegistryPatchFile(for: config, inside: prefixURL)
+        return synthesizeApplyLaunchPlan(
+            for: config,
+            prefixURL: prefixURL,
+            engine: engine,
+            engineRootURL: engineRootURL,
+            title: needsWow64Vc ? "Sync Wow64 VC++ & QoL Registry Keys" : "Sync Bottle QoL Registry Keys"
         )
     }
 

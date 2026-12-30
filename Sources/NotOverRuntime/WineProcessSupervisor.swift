@@ -38,9 +38,12 @@ public actor WineProcessSupervisor {
 
     private final class ActivityAssertion: @unchecked Sendable {
         private var token: (any NSObjectProtocol)?
-        init(reason: String) {
+        init(reason: String, keepDisplayAwake: Bool = false) {
+            let options: ProcessInfo.ActivityOptions = keepDisplayAwake
+                ? [.userInitiated, .idleDisplaySleepDisabled]
+                : [.userInitiatedAllowingIdleSystemSleep]
             self.token = ProcessInfo.processInfo.beginActivity(
-                options: [.userInitiatedAllowingIdleSystemSleep],
+                options: options,
                 reason: reason
             )
         }
@@ -107,7 +110,11 @@ public actor WineProcessSupervisor {
         waitForPrefixChildren: Bool? = nil,
         onTelemetry: (@Sendable (ProcessTelemetrySnapshot) async -> Void)? = nil
     ) async throws -> ProcessExitSummary {
-        let activity = ActivityAssertion(reason: "Supervising Wine session for \(plan.title)")
+        let keepAwake = plan.environment["NOTOVER_KEEP_DISPLAY_AWAKE"] == "1"
+        let activity = ActivityAssertion(
+            reason: "Supervising Wine session for \(plan.title)",
+            keepDisplayAwake: keepAwake
+        )
         defer { activity.end() }
 
         try preparePreLaunchFilesystem(for: plan, logBuffer: logBuffer)

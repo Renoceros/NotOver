@@ -15,7 +15,8 @@ public struct EnvironmentSynthesizer: Sendable {
         bottle: BottleConfig,
         prefixURL: URL,
         engine: EngineManifest,
-        engineRootURL: URL
+        engineRootURL: URL,
+        preferredDisplayId: UInt32? = nil
     ) throws -> LaunchPlan {
         let standardizedPrefixURL = prefixURL.standardizedFileURL
         let resolvedEngine = engine.resolvedPaths(rootDirectory: engineRootURL)
@@ -125,6 +126,29 @@ public struct EnvironmentSynthesizer: Sendable {
             break
         }
 
+        let qol = bottle.qolConfig
+        let sensScaleStr = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), qol.clampedMouseSensitivity)
+        env["NOTOVER_MOUSE_SENSITIVITY"] = sensScaleStr
+        env["NOTOVER_MOUSE_SENSITIVITY_CAPTURED_ONLY"] = qol.mouseSensitivityCapturedOnly ? "1" : "0"
+        env["NOTOVER_KEEP_DISPLAY_AWAKE"] = qol.keepDisplayAwake ? "1" : "0"
+
+        switch qol.displayMonitorPreference {
+        case .followLaunchMonitor:
+            if let preferredDisplayId, preferredDisplayId > 0 {
+                env["NOTOVER_PRIMARY_DISPLAY_ID"] = String(preferredDisplayId)
+            }
+        case .specific:
+            if let displayId = qol.preferredDisplayId, displayId > 0 {
+                env["NOTOVER_PRIMARY_DISPLAY_ID"] = String(displayId)
+            }
+        case .macosPrimary:
+            break
+        }
+
+        if let maxFps = qol.preferredMaxFps, maxFps > 0, game.graphicsRoute.backend == .dxvkD3d9 {
+            env["DXVK_FRAME_RATE"] = String(maxFps)
+        }
+
         // Bottle overrides, followed by per-game overrides (highest precedence).
         for (key, value) in bottle.environmentOverrides {
             env[key] = value
@@ -137,14 +161,27 @@ public struct EnvironmentSynthesizer: Sendable {
 
         if game.graphicsRoute.metalFxSpatialScale > 1.0 {
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] ?? "1"
-            let scaleSetting = "d3d11.metalSpatialUpscaleFactor=\(game.graphicsRoute.metalFxSpatialScale)"
-            if let existingConfig = env["DXMT_CONFIG"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !existingConfig.isEmpty {
-                if !existingConfig.contains("d3d11.metalSpatialUpscaleFactor") {
-                    env["DXMT_CONFIG"] = "\(existingConfig);\(scaleSetting)"
-                }
-            } else {
-                env["DXMT_CONFIG"] = scaleSetting
+            Self.appendDxmtConfigSetting(
+                key: "d3d11.metalSpatialUpscaleFactor",
+                value: "\(game.graphicsRoute.metalFxSpatialScale)",
+                into: &env
+            )
+        }
+
+        if game.graphicsRoute.backend == .dxmtD3d11 {
+            if let maxFps = qol.preferredMaxFps, maxFps > 0 {
+                Self.appendDxmtConfigSetting(
+                    key: "d3d11.preferredMaxFrameRate",
+                    value: "\(maxFps)",
+                    into: &env
+                )
+            }
+            if qol.forceSdr {
+                Self.appendDxmtConfigSetting(
+                    key: "dxgi.forceSDR",
+                    value: "True",
+                    into: &env
+                )
             }
         }
 
@@ -450,6 +487,18 @@ public struct EnvironmentSynthesizer: Sendable {
             candidates.contains { candidate in
                 arg.caseInsensitiveCompare(candidate) == .orderedSame
             }
+        }
+    }
+
+    private static func appendDxmtConfigSetting(key: String, value: String, into env: inout [String: String]) {
+        let entry = "\(key)=\(value)"
+        if let existing = env["DXMT_CONFIG"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !existing.isEmpty {
+            if !existing.contains(key) {
+                env["DXMT_CONFIG"] = "\(existing);\(entry)"
+            }
+        } else {
+            env["DXMT_CONFIG"] = entry
         }
     }
 }

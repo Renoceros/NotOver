@@ -1,0 +1,464 @@
+diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
+index 8e66af9..78267be 100644
+--- a/dlls/winemac.drv/cocoa_app.h
++++ b/dlls/winemac.drv/cocoa_app.h
+@@ -125,6 +125,8 @@ - (void) noteKey:(uint16_t)keyCode pressed:(BOOL)pressed;
+ 
+     - (void) window:(WineWindow*)window isBeingDragged:(BOOL)dragged;
+     - (void) windowWillOrderOut:(WineWindow*)window;
++    - (NSScreen*) preferredTargetScreen;
++    - (void) performDragWithUnclipForWindow:(WineWindow*)window event:(NSEvent*)event;
+ 
+     - (CGDisplayModeRef) latentModeForDisplay:(CGDirectDisplayID)displayID;
+     - (NSRect) pendingModeFrameForScreen:(NSScreen*)screen;
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index 7e65cb9..5e00ac6 100644
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -291,6 +291,12 @@ - (void) transformProcessToForeground:(BOOL)activateIfTransformed
+             [item setKeyEquivalentModifierMask:NSEventModifierFlagCommand |
+                                                NSEventModifierFlagOption |
+                                                NSEventModifierFlagControl];
++            item = [submenu addItemWithTitle:@"Move to Next Display"
++                                      action:@selector(moveToNextDisplay:)
++                               keyEquivalent:@"m"];
++            [item setKeyEquivalentModifierMask:NSEventModifierFlagCommand |
++                                               NSEventModifierFlagOption |
++                                               NSEventModifierFlagControl];
+             [submenu addItem:[NSMenuItem separatorItem]];
+             [submenu addItemWithTitle:WineLocalizedString(STRING_MENU_ITEM_BRING_ALL_TO_FRONT)
+                                action:@selector(arrangeInFront:)
+@@ -1336,6 +1342,61 @@ - (BOOL) clippingCursor
+         return clipCursorHandler.clippingCursor;
+     }
+ 
++    - (NSScreen*) preferredTargetScreen
++    {
++        CGDirectDisplayID targetID = macdrv_preferred_primary_display_id();
++        if (!targetID)
++            return nil;
++
++        for (NSScreen* screen in [NSScreen screens])
++        {
++            CGDirectDisplayID screenID = [[screen deviceDescription][@"NSScreenNumber"] unsignedIntValue];
++            if (screenID == targetID)
++                return screen;
++        }
++        return nil;
++    }
++
++    - (void) performDragWithUnclipForWindow:(WineWindow*)window event:(NSEvent*)event
++    {
++        BOOL wasClipping = self.clippingCursor;
++        CGRect savedClipRect = wasClipping ? clipCursorHandler.cursorClipRect : CGRectZero;
++        NSRect beforeFrame = window.frame;
++
++        if (wasClipping)
++            [self stopClippingCursor];
++
++        [window performWindowDragWithEvent:event];
++
++        if (wasClipping && !CGRectIsEmpty(savedClipRect))
++        {
++            NSRect afterFrame = window.frame;
++            CGFloat dx = NSMinX(afterFrame) - NSMinX(beforeFrame);
++            CGFloat dy = NSMinY(afterFrame) - NSMinY(beforeFrame);
++            CGRect newClipRect = savedClipRect;
++
++            newClipRect.origin.x += dx;
++            newClipRect.origin.y -= dy;
++
++            if (window.screen)
++            {
++                NSRect screenFrame = window.screen.frame;
++                CGRect screenCG = NSRectToCGRect(screenFrame);
++                screenCG.origin.y = [self primaryScreenHeight] - NSMaxY(screenFrame);
++                if (fabs(CGRectGetWidth(savedClipRect) - CGRectGetWidth(screenCG)) <= 4 &&
++                    fabs(CGRectGetHeight(savedClipRect) - CGRectGetHeight(screenCG)) <= 4)
++                    newClipRect = screenCG;
++                else
++                {
++                    CGRect intersected = CGRectIntersection(newClipRect, screenCG);
++                    if (!CGRectIsNull(intersected) && !CGRectIsEmpty(intersected))
++                        newClipRect = intersected;
++                }
++            }
++            [self startClippingCursor:newClipRect];
++        }
++    }
++
+     - (BOOL) isKeyPressed:(uint16_t)keyCode
+     {
+         int bits = sizeof(pressedKeyCodes[0]) * 8;
+@@ -1508,8 +1569,14 @@ - (void) handleMouseMove:(NSEvent*)anEvent
+                 }
+             }
+ 
++            double sens = mouse_sensitivity_scale;
++            BOOL applySens = fabs(sens - 1.0) > 0.001 &&
++                             (!mouse_sensitivity_captured_only || self.clippingCursor || clientWantsCursorHidden || !absolute);
++
+             if (absolute)
+             {
++                double dx = 0, dy = 0;
++
+                 if (self.clippingCursor)
+                     [clipCursorHandler clipCursorLocation:&point];
+ 
+@@ -1519,13 +1586,21 @@ - (void) handleMouseMove:(NSEvent*)anEvent
+                 // include the cursor's last warp.
+                 if (rawMovePointValid)
+                 {
+-                    rawMoveDeltaX += point.x - rawMovePoint.x;
+-                    rawMoveDeltaY += point.y - rawMovePoint.y;
++                    dx = point.x - rawMovePoint.x;
++                    dy = point.y - rawMovePoint.y;
++                    rawMoveDeltaX += applySens ? (dx * sens) : dx;
++                    rawMoveDeltaY += applySens ? (dy * sens) : dy;
+                 }
+                 rawMovePoint = point;
+                 rawMovePointValid = TRUE;
+ 
+-                point = cgpoint_win_from_mac(point);
++                CGPoint reportedPoint = point;
++                if (applySens && clientWantsCursorHidden && self.clippingCursor && (dx || dy))
++                {
++                    reportedPoint.x = point.x + dx * (sens - 1.0);
++                    reportedPoint.y = point.y + dy * (sens - 1.0);
++                }
++                point = cgpoint_win_from_mac(reportedPoint);
+ 
+                 event = macdrv_create_event(MOUSE_MOVED_ABSOLUTE, targetWindow);
+                 event->mouse_moved.x = floor(point.x);
+@@ -1537,13 +1612,16 @@ - (void) handleMouseMove:(NSEvent*)anEvent
+             else
+             {
+                 double scale = retina_on ? 2 : 1;
++                double mult = applySens ? sens : 1.0;
++                double dx = [anEvent deltaX] * mult;
++                double dy = [anEvent deltaY] * mult;
+ 
+                 /* Add event delta to accumulated delta error */
+                 /* deltaY is already flipped */
+-                mouseMoveDeltaX += [anEvent deltaX];
+-                mouseMoveDeltaY += [anEvent deltaY];
+-                rawMoveDeltaX += [anEvent deltaX];
+-                rawMoveDeltaY += [anEvent deltaY];
++                mouseMoveDeltaX += dx;
++                mouseMoveDeltaY += dy;
++                rawMoveDeltaX += dx;
++                rawMoveDeltaY += dy;
+                 if (self.clippingCursor)
+                     [clipCursorHandler clipCursorLocation:&point];
+                 rawMovePoint = point;
+diff --git a/dlls/winemac.drv/cocoa_display.m b/dlls/winemac.drv/cocoa_display.m
+index 83d655f..ca580ec 100644
+--- a/dlls/winemac.drv/cocoa_display.m
++++ b/dlls/winemac.drv/cocoa_display.m
+@@ -478,9 +478,44 @@ void macdrv_free_gpus(struct macdrv_gpu* gpus)
+  *
+  * Returns non-zero value on failure with parameters unchanged and zero on success.
+  */
++CGDirectDisplayID macdrv_preferred_primary_display_id(void)
++{
++    CGDirectDisplayID candidate = (CGDirectDisplayID)notover_preferred_display_id;
++    const char *env_str;
++    CGDirectDisplayID display_ids[16];
++    uint32_t display_id_count = 0, i;
++
++    if (!candidate && (env_str = getenv("NOTOVER_PRIMARY_DISPLAY_ID")))
++    {
++        unsigned long parsed = strtoul(env_str, NULL, 10);
++        if (parsed > 0)
++            candidate = (CGDirectDisplayID)parsed;
++    }
++    if (!candidate)
++        return 0;
++
++    if (CGGetOnlineDisplayList(sizeof(display_ids) / sizeof(display_ids[0]), display_ids, &display_id_count)
++        != kCGErrorSuccess)
++        return 0;
++
++    for (i = 0; i < display_id_count; i++)
++    {
++        if (display_ids[i] == candidate && CGDisplayMirrorsDisplay(display_ids[i]) == kCGNullDirectDisplay)
++            return candidate;
++    }
++    return 0;
++}
++
++
++/***********************************************************************
++ *              macdrv_get_adapters
++ *
++ * Returns a list of adapters that are attached to the specified GPU.
++ */
+ int macdrv_get_adapters(uint64_t gpu_id, struct macdrv_adapter** new_adapters, int* count)
+ {
+     CGDirectDisplayID display_ids[16];
++    CGDirectDisplayID preferred_primary = macdrv_preferred_primary_display_id();
+     uint32_t display_id_count;
+     struct macdrv_adapter* adapters;
+     struct macdrv_gpu gpu;
+@@ -516,10 +551,11 @@ int macdrv_get_adapters(uint64_t gpu_id, struct macdrv_adapter** new_adapters, i
+ 
+         if (gpu.id == gpu_id || (gpu_id == dedicated_gpu_id && gpu.id == integrated_gpu_id))
+         {
++            BOOL is_primary = preferred_primary ? (display_ids[i] == preferred_primary) : CGDisplayIsMain(display_ids[i]);
+             adapters[adapter_count].id = display_ids[i];
+             adapters[adapter_count].state_flags = DISPLAY_DEVICE_ATTACHED_TO_DESKTOP;
+ 
+-            if (CGDisplayIsMain(display_ids[i]))
++            if (is_primary)
+             {
+                 adapters[adapter_count].state_flags |= DISPLAY_DEVICE_PRIMARY_DEVICE;
+                 primary_index = adapter_count;
+@@ -886,6 +922,7 @@ int macdrv_get_monitors(CGDirectDisplayID adapter_id, struct macdrv_monitor** ne
+     struct macdrv_monitor* monitors = NULL;
+     struct macdrv_monitor* realloc_monitors;
+     CGDirectDisplayID display_ids[16];
++    CGDirectDisplayID preferred_primary = macdrv_preferred_primary_display_id();
+     uint32_t display_id_count, vendor_number, model_number, serial_number;
+     NSArray<NSScreen *> *screens = [NSScreen screens];
+     NSRect primary_frame;
+@@ -939,8 +976,16 @@ int macdrv_get_monitors(CGDirectDisplayID adapter_id, struct macdrv_monitor** ne
+                     monitors = realloc_monitors;
+                 }
+ 
+-                if (j == 0)
++                if (preferred_primary)
++                {
++                    if (display_ids[i] == preferred_primary ||
++                        CGDisplayMirrorsDisplay(display_ids[i]) == preferred_primary)
++                        primary_index = monitor_count;
++                }
++                else if (j == 0)
++                {
+                     primary_index = monitor_count;
++                }
+ 
+                 monitors[monitor_count].id = display_ids[i];
+                 monitors[monitor_count].rc_monitor = cgrect_win_from_mac(convert_display_rect(screen.frame, primary_frame));
+diff --git a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
+index 6e5e7e8..3408c7c 100644
+--- a/dlls/winemac.drv/cocoa_window.h
++++ b/dlls/winemac.drv/cocoa_window.h
+@@ -78,6 +78,7 @@ @interface WineWindow : NSPanel <NSWindowDelegate>
+     BOOL ignore_windowDeminiaturize;
+     BOOL ignore_windowResize;
+     BOOL fakingClose;
++    BOOL hasAutoPlacedOnTargetScreen;
+ 
+     NSMutableArray<CALayer*>* contentViewMaskLayers;
+ }
+@@ -108,5 +109,7 @@ - (WineWindow*) ancestorWineWindow;
+     - (void) updateForCursorClipping;
+ 
+     - (void) setRetinaMode:(BOOL)mode;
++    - (void) moveWindowToScreen:(NSScreen*)targetScreen;
++    - (void) moveToNextDisplay:(id)sender;
+ 
+ @end
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index 6d7d063..9a50fe2 100644
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -1785,6 +1785,19 @@ - (void) orderBelow:(WineWindow*)prev orAbove:(WineWindow*)next activate:(BOOL)a
+             /* Cocoa may adjust the frame when the window is ordered onto the screen.
+                Generate a frame-changed event just in case.  The back end will ignore
+                it if nothing actually changed. */
++            if (!hasAutoPlacedOnTargetScreen && !self.parentWindow && !self.latentParentWindow)
++            {
++                hasAutoPlacedOnTargetScreen = YES;
++                NSScreen* targetScreen = [controller preferredTargetScreen];
++                NSArray<NSScreen*>* screens = [NSScreen screens];
++                if (targetScreen && screens.count > 1 && targetScreen != screens[0] &&
++                    !NSIntersectsRect(self.frame, targetScreen.frame) &&
++                    NSWidth(self.frame) >= 240 && NSHeight(self.frame) >= 160 &&
++                    !self.preventsAppActivation)
++                {
++                    [self moveWindowToScreen:targetScreen];
++                }
++            }
+             [self windowDidResize:nil skipSizeMove:TRUE];
+ 
+             if (![self isExcludedFromWindowsMenu])
+@@ -2380,6 +2393,8 @@ - (BOOL) validateMenuItem:(NSMenuItem *)menuItem
+             ret = [self isKeyWindow] || (!self.disabled && !self.noForeground);
+         if ([menuItem action] == @selector(toggleFullScreen:) && (self.disabled || maximized))
+             ret = NO;
++        if ([menuItem action] == @selector(moveToNextDisplay:))
++            ret = !self.disabled && [[NSScreen screens] count] > 1;
+ 
+         return ret;
+     }
+@@ -2406,6 +2421,13 @@ - (void) sendEvent:(NSEvent*)event
+            events to -keyDown:. */
+         if (type == NSEventTypeKeyDown)
+             [[self firstResponder] keyDown:event];
++        else if (type == NSEventTypeLeftMouseDown &&
++                 ([event modifierFlags] & (NSEventModifierFlagOption | NSEventModifierFlagCommand)) == (NSEventModifierFlagOption | NSEventModifierFlagCommand) &&
++                 [self isMovable])
++        {
++            [[WineApplicationController sharedController] performDragWithUnclipForWindow:self event:event];
++            return;
++        }
+         else
+         {
+             if (!draggingPhase && maximized && ![self isMovable] &&
+@@ -2519,6 +2541,69 @@ - (void) toggleFullScreen:(id)sender
+             [super toggleFullScreen:sender];
+     }
+ 
++    - (void) moveWindowToScreen:(NSScreen*)targetScreen
++    {
++        if (!targetScreen)
++            return;
++
++        NSScreen* currentScreen = self.screen ?: [NSScreen screens].firstObject;
++        NSRect frame = self.frame;
++        NSRect newFrame = frame;
++        BOOL fillsCurrentScreen = fullscreen ||
++            (currentScreen &&
++             fabs(NSWidth(frame) - NSWidth(currentScreen.frame)) <= 4 &&
++             fabs(NSHeight(frame) - NSHeight(currentScreen.frame)) <= 4);
++
++        if (fillsCurrentScreen)
++        {
++            newFrame = targetScreen.frame;
++        }
++        else
++        {
++            NSRect visible = targetScreen.visibleFrame;
++            if (NSWidth(frame) > NSWidth(visible) && resizable)
++                newFrame.size.width = NSWidth(visible);
++            if (NSHeight(frame) > NSHeight(visible) && resizable)
++                newFrame.size.height = NSHeight(visible);
++            newFrame.origin.x = NSMinX(visible) + floor((NSWidth(visible) - NSWidth(newFrame)) * 0.5);
++            newFrame.origin.y = NSMinY(visible) + floor((NSHeight(visible) - NSHeight(newFrame)) * 0.5);
++        }
++
++        BOOL wasClipping = [[WineApplicationController sharedController] clippingCursor];
++        if (wasClipping)
++            [[WineApplicationController sharedController] stopClippingCursor];
++
++        ignore_windowResize = TRUE;
++        [self setContentMinSize:NSZeroSize];
++        [self setContentMaxSize:NSMakeSize(FLT_MAX, FLT_MAX)];
++        [self setFrameAndWineFrame:newFrame];
++        ignore_windowResize = FALSE;
++
++        if ([self preventResizing])
++        {
++            NSRect contentRect = [self contentRectForFrameRect:self.wine_fractionalFrame];
++            [self setContentMinSize:contentRect.size];
++            [self setContentMaxSize:contentRect.size];
++        }
++
++        [self updateFullscreen];
++        [self windowDidResize:nil skipSizeMove:TRUE];
++    }
++
++    - (void) moveToNextDisplay:(id)sender
++    {
++        NSArray<NSScreen*>* screens = [NSScreen screens];
++        if (screens.count < 2)
++            return;
++
++        NSScreen* currentScreen = self.screen ?: screens[0];
++        NSUInteger idx = [screens indexOfObject:currentScreen];
++        if (idx == NSNotFound)
++            idx = 0;
++        NSScreen* nextScreen = screens[(idx + 1) % screens.count];
++        [self moveWindowToScreen:nextScreen];
++    }
++
+     - (void) windowDidDrawContent
+     {
+         if (!drawnSinceShown)
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index 02a628d..2bed4ec 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -120,6 +120,9 @@
+ extern bool retina_enabled;  /* Whether Retina mode is enabled via registry setting. */
+ extern bool retina_on;       /* Whether Retina mode is currently active (enabled and display is in default mode). */
+ extern bool enable_app_nap;
++extern double mouse_sensitivity_scale;
++extern bool mouse_sensitivity_captured_only;
++extern uint32_t notover_preferred_display_id;
+ 
+ static inline CGRect cgrect_mac_from_win(CGRect rect)
+ {
+@@ -253,6 +256,7 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
+ extern void macdrv_free_adapters(struct macdrv_adapter* adapters);
+ extern int macdrv_get_monitors(CGDirectDisplayID adapter_id, struct macdrv_monitor** monitors, int* count);
+ extern void macdrv_free_monitors(struct macdrv_monitor* monitors, int monitor_count);
++extern CGDirectDisplayID macdrv_preferred_primary_display_id(void);
+ 
+ 
+ /* event */
+diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+index afb35ae..3c291b5 100644
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -58,6 +58,9 @@ int gl_surface_mode = GL_SURFACE_IN_FRONT_OPAQUE;
+ /* Games get the display's pixels, as on Windows; RetinaMode=n in the registry gives points. */
+ bool retina_enabled = true;
+ bool enable_app_nap = false;
++double mouse_sensitivity_scale = 1.0;
++bool mouse_sensitivity_captured_only = true;
++uint32_t notover_preferred_display_id = 0;
+ 
+ pthread_key_t macdrv_thread_data_key = 0;
+ UINT64 app_icon_callback = 0;
+@@ -376,6 +379,49 @@ static void setup_options(void)
+     if (!get_config_key(hkey, appkey, "EnableAppNap", buffer, sizeof(buffer)))
+         enable_app_nap = IS_OPTION_TRUE(buffer[0]);
+ 
++    if (!get_config_key(hkey, appkey, "MouseSensitivityScale", buffer, sizeof(buffer)))
++    {
++        char scale_buf[32];
++        int idx;
++        double parsed;
++        for (idx = 0; idx < (int)sizeof(scale_buf) - 1 && buffer[idx]; idx++)
++            scale_buf[idx] = (char)buffer[idx];
++        scale_buf[idx] = 0;
++        parsed = strtod(scale_buf, NULL);
++        if (parsed >= 0.1 && parsed <= 5.0)
++            mouse_sensitivity_scale = parsed;
++    }
++    if ((env_str = getenv("NOTOVER_MOUSE_SENSITIVITY")))
++    {
++        double parsed = strtod(env_str, NULL);
++        if (parsed >= 0.1 && parsed <= 5.0)
++            mouse_sensitivity_scale = parsed;
++    }
++
++    if (!get_config_key(hkey, appkey, "MouseSensitivityCapturedOnly", buffer, sizeof(buffer)))
++        mouse_sensitivity_captured_only = IS_OPTION_TRUE(buffer[0]);
++    if ((env_str = getenv("NOTOVER_MOUSE_SENSITIVITY_CAPTURED_ONLY")))
++        mouse_sensitivity_captured_only = IS_OPTION_TRUE(env_str[0]);
++
++    if (!get_config_key(hkey, appkey, "PreferredDisplayID", buffer, sizeof(buffer)))
++    {
++        char disp_buf[32];
++        int idx;
++        unsigned long parsed_id;
++        for (idx = 0; idx < (int)sizeof(disp_buf) - 1 && buffer[idx]; idx++)
++            disp_buf[idx] = (char)buffer[idx];
++        disp_buf[idx] = 0;
++        parsed_id = strtoul(disp_buf, NULL, 10);
++        if (parsed_id > 0)
++            notover_preferred_display_id = (uint32_t)parsed_id;
++    }
++    if ((env_str = getenv("NOTOVER_PRIMARY_DISPLAY_ID")))
++    {
++        unsigned long parsed_id = strtoul(env_str, NULL, 10);
++        if (parsed_id > 0)
++            notover_preferred_display_id = (uint32_t)parsed_id;
++    }
++
+     /* Don't use appkey.  The DPI and monitor sizes should be consistent for all
+        processes in the prefix. */
+     if (!get_config_key(hkey, NULL, "RetinaMode", buffer, sizeof(buffer)))

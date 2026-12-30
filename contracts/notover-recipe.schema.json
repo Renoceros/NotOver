@@ -88,6 +88,28 @@
             }
           }
         },
+        "qolConfig": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mouseSensitivity": { "type": "number", "minimum": 0.2, "maximum": 3.0 },
+            "mouseSensitivityCapturedOnly": { "type": "boolean" },
+            "disableMouseAcceleration": { "type": "boolean" },
+            "allowWindowDraggingAcrossMonitors": { "type": "boolean" },
+            "preventFloatingWhenInactive": { "type": "boolean" },
+            "displayMonitorPreference": {
+              "type": "string",
+              "enum": ["follow_launch_monitor", "macos_primary", "specific"]
+            },
+            "preferredDisplayId": { "type": "integer", "minimum": 1 },
+            "captureDisplaysForFullscreen": { "type": "boolean" },
+            "allowVerticalSync": { "type": "boolean" },
+            "preferredMaxFps": { "type": "integer", "minimum": 1 },
+            "forceSdr": { "type": "boolean" },
+            "macKeyboardShortcuts": { "type": "boolean" },
+            "keepDisplayAwake": { "type": "boolean" }
+          }
+        },
         "requiredVerbs": {
           "type": "array",
           "items": { "type": "string" }

@@ -799,6 +799,27 @@ struct NotOverCoreTests {
                 engine: engine,
                 engineRootURL: engineRoot
             ) == nil)
+            // Combined bottle registry sync still triggers until Mac Driver QoL defaults exist in user.reg.
+            #expect(try synth.prepareBottleRegistrySyncLaunchPlanIfNeeded(
+                for: bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRoot
+            ) != nil)
+            let userReg = """
+            WINE REGISTRY Version 2
+            [Software\\\\Wine\\\\Mac Driver] 1796025609
+            "AllowImmovableWindows"="N"
+            "CursorClippingLocksWindows"="N"
+            """
+            try userReg.write(to: prefixURL.appendingPathComponent("user.reg"), atomically: true, encoding: .utf8)
+            #expect(synth.hasMacDriverQoLRegistration(in: prefixURL))
+            #expect(try synth.prepareBottleRegistrySyncLaunchPlanIfNeeded(
+                for: bottle,
+                prefixURL: prefixURL,
+                engine: engine,
+                engineRootURL: engineRoot
+            ) == nil)
         }
     }
 
@@ -1558,5 +1579,113 @@ struct NotOverCoreTests {
             #expect(discovered.first(where: { $0.url.standardizedFileURL == prereqExe.standardizedFileURL })?.isLikelyGameExecutable == false)
             #expect(discovered.first(where: { $0.url.standardizedFileURL == crashExe.standardizedFileURL })?.isLikelyGameExecutable == false)
         }
+    }
+
+    @Test("RegistrySynthesizer and EnvironmentSynthesizer emit per-bottle QoL mouse, multi-monitor, FPS, and SDR settings")
+    func synthesizesQoLRegistryAndEnvironmentSettings() throws {
+        let bottleId = UUID()
+        var bottle = BottleConfig(
+            bottleId: bottleId,
+            displayName: "QoL Test Bottle",
+            engineId: "wine-11.23-arm64ec-fex-r1",
+            qolConfig: BottleQoLConfig(
+                mouseSensitivity: 0.45,
+                mouseSensitivityCapturedOnly: true,
+                disableMouseAcceleration: true,
+                allowWindowDraggingAcrossMonitors: true,
+                preventFloatingWhenInactive: true,
+                displayMonitorPreference: .followLaunchMonitor,
+                captureDisplaysForFullscreen: true,
+                allowVerticalSync: false,
+                preferredMaxFps: 60,
+                forceSdr: true,
+                macKeyboardShortcuts: true,
+                keepDisplayAwake: true
+            )
+        )
+
+        let reg = RegistrySynthesizer().generateUserRegistryPatch(for: bottle)
+        #expect(reg.contains("\"MouseSensitivityScale\"=\"0.45\""))
+        #expect(reg.contains("\"MouseSensitivityCapturedOnly\"=\"Y\""))
+        #expect(reg.contains("\"MouseSpeed\"=\"0\""))
+        #expect(reg.contains("\"MouseThreshold1\"=\"0\""))
+        #expect(reg.contains("\"AllowImmovableWindows\"=\"N\""))
+        #expect(reg.contains("\"CursorClippingLocksWindows\"=\"N\""))
+        #expect(reg.contains("\"WindowsFloatWhenInactive\"=\"none\""))
+        #expect(reg.contains("\"CaptureDisplaysForFullscreen\"=\"Y\""))
+        #expect(reg.contains("\"AllowVerticalSync\"=\"N\""))
+        #expect(reg.contains("\"LeftCommandIsCtrl\"=\"Y\""))
+        #expect(reg.contains("\"LeftOptionIsAlt\"=\"Y\""))
+
+        let engine = makeTestEngineManifest(engineId: bottle.engineId, profile: .arm64ecFex)
+        let game = GameProfile(
+            title: "Genshin Impact",
+            bottleId: bottleId,
+            executablePath: "C:\\Program Files\\HoYoPlay\\games\\Genshin Impact game\\GenshinImpact.exe",
+            peMetadata: PEMetadata(
+                machine: .x86_64,
+                is64Bit: true,
+                subsystem: .windowsGui,
+                sectionAlignmentBytes: 4096,
+                importedGraphicsApis: [.d3d11, .dxgi],
+                detectedRuntimeTags: [.unityIl2cpp]
+            ),
+            graphicsRoute: GraphicsRoute(
+                selectionMode: .manualOverride,
+                backend: .dxmtD3d11,
+                vulkanIcd: .none,
+                metalHudEnabled: true,
+                metalFxSpatialScale: 1.5
+            )
+        )
+
+        let tempPaths = AppPaths(rootURL: FileManager.default.temporaryDirectory.appendingPathComponent("notover-qol-test-\(UUID().uuidString)"))
+        defer { try? FileManager.default.removeItem(at: tempPaths.rootURL) }
+        let synth = EnvironmentSynthesizer(paths: tempPaths)
+        let prefixURL = tempPaths.rootURL.appendingPathComponent("prefix", isDirectory: true)
+        let engineRoot = tempPaths.rootURL.appendingPathComponent("engine", isDirectory: true)
+
+        let planFollow = try synth.synthesizeLaunchPlan(
+            game: game,
+            bottle: bottle,
+            prefixURL: prefixURL,
+            engine: engine,
+            engineRootURL: engineRoot,
+            preferredDisplayId: 69733248
+        )
+        #expect(planFollow.environment["NOTOVER_MOUSE_SENSITIVITY"] == "0.45")
+        #expect(planFollow.environment["NOTOVER_MOUSE_SENSITIVITY_CAPTURED_ONLY"] == "1")
+        #expect(planFollow.environment["NOTOVER_PRIMARY_DISPLAY_ID"] == "69733248")
+        #expect(planFollow.environment["NOTOVER_KEEP_DISPLAY_AWAKE"] == "1")
+        #expect(planFollow.environment["MTL_HUD_ENABLED"] == "1")
+        let dxmtCfg = planFollow.environment["DXMT_CONFIG"] ?? ""
+        #expect(dxmtCfg.contains("d3d11.metalSpatialUpscaleFactor=1.5"))
+        #expect(dxmtCfg.contains("d3d11.preferredMaxFrameRate=60"))
+        #expect(dxmtCfg.contains("dxgi.forceSDR=True"))
+
+        // Specific monitor override takes precedence over follow-window display ID,
+        // and macosPrimary omits NOTOVER_PRIMARY_DISPLAY_ID.
+        bottle.qolConfig.displayMonitorPreference = .specific
+        bottle.qolConfig.preferredDisplayId = 12345678
+        let planSpecific = try synth.synthesizeLaunchPlan(
+            game: game,
+            bottle: bottle,
+            prefixURL: prefixURL,
+            engine: engine,
+            engineRootURL: engineRoot,
+            preferredDisplayId: 69733248
+        )
+        #expect(planSpecific.environment["NOTOVER_PRIMARY_DISPLAY_ID"] == "12345678")
+
+        bottle.qolConfig.displayMonitorPreference = .macosPrimary
+        let planPrimary = try synth.synthesizeLaunchPlan(
+            game: game,
+            bottle: bottle,
+            prefixURL: prefixURL,
+            engine: engine,
+            engineRootURL: engineRoot,
+            preferredDisplayId: 69733248
+        )
+        #expect(planPrimary.environment["NOTOVER_PRIMARY_DISPLAY_ID"] == nil)
     }
 }

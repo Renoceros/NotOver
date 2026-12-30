@@ -1,3 +1,4 @@
+import CoreGraphics
 import Darwin
 import Foundation
 import NotOverBridges
@@ -59,6 +60,21 @@ struct NotOverCLIEntry {
     }
 
     // MARK: - Usage
+
+    private static func currentPointerDisplayId() -> UInt32? {
+        guard let event = CGEvent(source: nil) else {
+            return nil
+        }
+        let point = event.location
+        var displayId: CGDirectDisplayID = 0
+        var count: UInt32 = 0
+        guard CGGetDisplaysWithPoint(point, 1, &displayId, &count) == .success,
+              count > 0,
+              displayId != 0 else {
+            return nil
+        }
+        return displayId
+    }
 
     private static func printUsage() {
         let text = """
@@ -764,7 +780,7 @@ struct NotOverCLIEntry {
                 }
             }
         } else {
-            if let vcSyncPlan = try? RegistrySynthesizer().prepareWow64VCRuntimeSyncLaunchPlanIfNeeded(
+            if let vcSyncPlan = try? RegistrySynthesizer().prepareBottleRegistrySyncLaunchPlanIfNeeded(
                 for: bottle,
                 prefixURL: prefixURL,
                 engine: engine,
@@ -928,12 +944,14 @@ struct NotOverCLIEntry {
             prefixURL: prefixURL
         )
 
+        let cliDisplayId = currentPointerDisplayId()
         var plan = try EnvironmentSynthesizer(paths: paths).synthesizeLaunchPlan(
             game: effectiveGame,
             bottle: bottle,
             prefixURL: prefixURL,
             engine: engine,
-            engineRootURL: engineRootURL
+            engineRootURL: engineRootURL,
+            preferredDisplayId: cliDisplayId
         )
         if traceLogs {
             plan.environment["WINEDEBUG"] = "+err,+warn"
@@ -955,7 +973,7 @@ struct NotOverCLIEntry {
 
         print("[LAUNCH] '\(effectiveGame.title)' via \(engine.engineId) | route=\(plan.graphicsRoute.backend.rawValue) | icd=\(plan.graphicsRoute.vulkanIcd.rawValue)")
         let supervisor = WineProcessSupervisor()
-        if let vcSyncPlan = try? RegistrySynthesizer().prepareWow64VCRuntimeSyncLaunchPlanIfNeeded(
+        if let vcSyncPlan = try? RegistrySynthesizer().prepareBottleRegistrySyncLaunchPlanIfNeeded(
             for: bottle,
             prefixURL: prefixURL,
             engine: engine,
