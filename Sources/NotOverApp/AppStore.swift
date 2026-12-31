@@ -87,20 +87,18 @@ public final class AppStore {
         do {
             try paths.ensureDirectoriesExist()
             var discovered = try await engineRegistry.discoverEngines()
-            if discovered.isEmpty,
-               let bundledEnginesURL = Bundle.main.resourceURL?
+            if let bundledEnginesURL = Bundle.main.resourceURL?
                 .appendingPathComponent("Engines", isDirectory: true),
                FileManager.default.fileExists(atPath: bundledEnginesURL.path) {
-                statusMessage = "[ENGINE] Installing bundled Wine engine..."
                 let appPaths = self.paths
-                _ = try await Task.detached(priority: .userInitiated) {
+                let updatedEngines = try await Task.detached(priority: .userInitiated) {
                     try await EngineCatalogDownloader(paths: appPaths)
                         .installBundledEnginesIfNeeded(from: bundledEnginesURL)
                 }.value
-                discovered = try await engineRegistry.discoverEngines()
-                if !discovered.isEmpty {
-                    statusMessage = "[ENGINE] Installed bundled engine '\(discovered[0].manifest.engineId)'"
+                if !updatedEngines.isEmpty && discovered.isEmpty {
+                    statusMessage = "[ENGINE] Installed bundled engine '\(updatedEngines[0].manifest.engineId)'"
                 }
+                discovered = try await engineRegistry.discoverEngines()
             }
             self.engines = discovered.map { DiscoveredEngineItem(manifest: $0.manifest, rootURL: $0.rootURL) }
             self.bottles = try bottleService.listBottles()
@@ -616,9 +614,11 @@ public final class AppStore {
     }
 
     public func currentWindowDisplayId() -> UInt32? {
-        let screen = NSApp.keyWindow?.screen
+        let appWindowScreen = NSApp.keyWindow?.screen
             ?? NSApp.mainWindow?.screen
-            ?? NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
+            ?? NSApp.orderedWindows.first(where: { $0.isVisible && !$0.isMiniaturized })?.screen
+        let pointerScreen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
+        let screen = appWindowScreen ?? pointerScreen ?? NSScreen.main
         guard let number = screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
             return nil
         }
@@ -651,6 +651,7 @@ public final class AppStore {
 
     public func launchGame(_ game: GameProfile) {
         guard !runningGameIds.contains(game.gameId) else { return }
+        let launchDisplayId = currentWindowDisplayId()
         runningGameIds.insert(game.gameId)
         isConsoleExpanded = true
         consoleEntries.removeAll()
@@ -691,7 +692,6 @@ public final class AppStore {
                     try? await currentGameStore.saveGame(refreshedGame)
                 }
 
-                let launchDisplayId = self.currentWindowDisplayId()
                 let plan = try EnvironmentSynthesizer(paths: currentPaths).synthesizeLaunchPlan(
                     game: activeGame,
                     bottle: bottle,

@@ -10,6 +10,7 @@ struct GameQoLSettingsCard: View {
 
     @State private var draftSensitivity: Double?
     @State private var showMoreOptions = false
+    @State private var editedWhileRunning = false
 
     private var qol: BottleQoLConfig {
         bottle.qolConfig
@@ -31,8 +32,8 @@ struct GameQoLSettingsCard: View {
 
                 Spacer()
 
-                if isRunning {
-                    Text("Changes apply on next launch")
+                if isRunning && editedWhileRunning {
+                    Text("Saved — applies on next launch")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 } else if otherGamesSharingBottle > 0 {
@@ -149,7 +150,11 @@ struct GameQoLSettingsCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .disabled(isRunning)
+            .onChange(of: isRunning) { _, running in
+                if !running {
+                    editedWhileRunning = false
+                }
+            }
 
             DisclosureGroup("More Display, Keyboard & System Options", isExpanded: $showMoreOptions) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -176,7 +181,6 @@ struct GameQoLSettingsCard: View {
                     .font(.callout)
                 }
                 .padding(.top, 8)
-                .disabled(isRunning)
             }
             .font(.callout.weight(.medium))
         }
@@ -199,6 +203,7 @@ struct GameQoLSettingsCard: View {
                 set: { enabled in
                     var updated = game
                     updated.graphicsRoute.metalHudEnabled = enabled
+                    if isRunning { editedWhileRunning = true }
                     Task { await store.updateGame(updated) }
                 }
             )
@@ -245,11 +250,20 @@ struct GameQoLSettingsCard: View {
 
     // MARK: - Bindings & Persistence
 
+    private func applyUpdatedBottle(_ updated: BottleConfig, syncRegistry: Bool) {
+        if isRunning {
+            editedWhileRunning = true
+        }
+        // Avoid spawning regedit against an active wineserver while the game is running;
+        // bottle.json updates immediately and syncs cleanly on next launch.
+        store.saveAndApplyBottleConfig(updated, syncRegistry: syncRegistry && !isRunning)
+    }
+
     private func commitSensitivity(_ newValue: Double) {
         let clamped = min(3.0, max(0.2, (newValue * 20).rounded() / 20))
         var updated = bottle
         updated.qolConfig.mouseSensitivity = clamped
-        store.saveAndApplyBottleConfig(updated, syncRegistry: true)
+        applyUpdatedBottle(updated, syncRegistry: true)
     }
 
     private func qolBinding<T: Equatable>(_ keyPath: WritableKeyPath<BottleQoLConfig, T>) -> Binding<T> {
@@ -260,7 +274,7 @@ struct GameQoLSettingsCard: View {
                 var updated = bottle
                 updated.qolConfig[keyPath: keyPath] = newValue
                 let needsReg = updated.qolConfig.registryKeysDiffer(from: oldQoL)
-                store.saveAndApplyBottleConfig(updated, syncRegistry: needsReg)
+                applyUpdatedBottle(updated, syncRegistry: needsReg)
             }
         )
     }
@@ -271,7 +285,7 @@ struct GameQoLSettingsCard: View {
             set: { newFps in
                 var updated = bottle
                 updated.qolConfig.preferredMaxFps = newFps > 0 ? newFps : nil
-                store.saveAndApplyBottleConfig(updated, syncRegistry: false)
+                applyUpdatedBottle(updated, syncRegistry: false)
             }
         )
     }
@@ -283,7 +297,7 @@ struct GameQoLSettingsCard: View {
                 var updated = bottle
                 updated.displayConfig.retinaMode = enabled
                 updated.displayConfig.dpi = enabled ? max(192, bottle.displayConfig.dpi) : 96
-                store.saveAndApplyBottleConfig(updated, syncRegistry: true)
+                applyUpdatedBottle(updated, syncRegistry: true)
             }
         )
     }
@@ -316,7 +330,7 @@ struct GameQoLSettingsCard: View {
                     updated.qolConfig.preferredDisplayId = displayId
                 }
                 let needsReg = updated.qolConfig.registryKeysDiffer(from: oldQoL)
-                store.saveAndApplyBottleConfig(updated, syncRegistry: needsReg)
+                applyUpdatedBottle(updated, syncRegistry: needsReg)
             }
         )
     }
@@ -345,7 +359,7 @@ struct GameQoLSettingsCard: View {
                 case .customDesktop(let width, let height):
                     updated.displayConfig.virtualDesktop = VirtualDesktopSpec(enabled: true, width: width, height: height)
                 }
-                store.saveAndApplyBottleConfig(updated, syncRegistry: true)
+                applyUpdatedBottle(updated, syncRegistry: true)
             }
         )
     }

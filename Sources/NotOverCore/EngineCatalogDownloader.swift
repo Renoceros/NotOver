@@ -146,21 +146,21 @@ public struct EngineCatalogDownloader: Sendable {
         return try finalizeExtractedEngine(from: stagingURL)
     }
 
-    /// Installs any compressed (`.tar.gz`, `.tgz`, `.tar.xz`) or uncompressed engine bundles
-    /// found in `bundledEnginesDir` when no engines exist under `paths.enginesDirURL`.
+    /// Installs compressed (`.tar.gz`, `.tgz`, `.tar.xz`) or uncompressed engine bundles found in
+    /// `bundledEnginesDir` when missing or when a newer companion `<engineId>.manifest.json` ships a
+    /// different `provenance.archiveSha256` than the installed engine (preserving `template-prefix` when
+    /// absent from the archive).
     @discardableResult
     public func installBundledEnginesIfNeeded(
         from bundledEnginesDir: URL
     ) async throws -> [(manifest: EngineManifest, rootURL: URL)] {
         try paths.ensureDirectoriesExist()
         let existing = try await EngineRegistryActor(paths: paths).discoverEngines()
-        if !existing.isEmpty {
-            return existing
-        }
+        let existingById = Dictionary(uniqueKeysWithValues: existing.map { ($0.manifest.engineId, $0) })
 
         let fm = FileManager.default
         guard fm.fileExists(atPath: bundledEnginesDir.path) else {
-            return []
+            return existing
         }
 
         let items = try fm.contentsOfDirectory(
@@ -169,10 +169,39 @@ public struct EngineCatalogDownloader: Sendable {
             options: [.skipsHiddenFiles]
         ).sorted { $0.lastPathComponent < $1.lastPathComponent }
 
+        let companionManifests = items.filter { $0.lastPathComponent.hasSuffix(".manifest.json") }
+        let needsUpdateById: [String: Bool] = Dictionary(uniqueKeysWithValues: companionManifests.compactMap { url in
+            guard let data = try? Data(contentsOf: url),
+                  let bundledManifest = try? JSONDecoder().decode(EngineManifest.self, from: data) else {
+                return nil
+            }
+            guard let current = existingById[bundledManifest.engineId] else {
+                return (bundledManifest.engineId, true)
+            }
+            return (bundledManifest.engineId, current.manifest.provenance.archiveSha256 != bundledManifest.provenance.archiveSha256)
+        })
+
+        // Preserve existing contract: if engines already exist and no companion manifest reports a
+        // newer archive digest, skip re-extracting archives.
+        if !existing.isEmpty && !needsUpdateById.values.contains(true) {
+            return existing
+        }
+
         var installed: [(manifest: EngineManifest, rootURL: URL)] = []
         for item in items {
             let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
             let lowerName = item.lastPathComponent.lowercased()
+            if lowerName.hasSuffix(".manifest.json") { continue }
+
+            let archiveEngineId: String? = [
+                ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tzst"
+            ].first(where: { lowerName.hasSuffix($0) }).map { suffix in
+                String(item.lastPathComponent.dropLast(suffix.count))
+            }
+            let engineKey = isDir ? item.lastPathComponent : (archiveEngineId ?? "")
+            if !existing.isEmpty && needsUpdateById[engineKey] != true {
+                continue
+            }
 
             let stagingURL = paths.enginesDirURL.appendingPathComponent(".staging-\(UUID().uuidString)", isDirectory: true)
             try paths.validateContainment(candidateURL: stagingURL, inside: paths.enginesDirURL)
@@ -186,17 +215,12 @@ public struct EngineCatalogDownloader: Sendable {
                 let copyTarget = stagingURL.appendingPathComponent(item.lastPathComponent, isDirectory: true)
                 try fm.copyItem(at: item, to: copyTarget)
                 installed.append(try finalizeExtractedEngine(from: stagingURL))
-            } else if lowerName.hasSuffix(".tar.gz")
-                        || lowerName.hasSuffix(".tgz")
-                        || lowerName.hasSuffix(".tar.xz")
-                        || lowerName.hasSuffix(".txz")
-                        || lowerName.hasSuffix(".tar.zst")
-                        || lowerName.hasSuffix(".tzst") {
+            } else if archiveEngineId != nil {
                 try extractArchive(at: item, into: stagingURL)
                 installed.append(try finalizeExtractedEngine(from: stagingURL))
             }
         }
-        return installed
+        return installed.isEmpty ? existing : installed
     }
 
     private func finalizeExtractedEngine(
@@ -225,10 +249,22 @@ public struct EngineCatalogDownloader: Sendable {
             .standardizedFileURL
         try paths.validateContainment(candidateURL: destinationURL, inside: paths.enginesDirURL)
 
+        let existingTemplateURL = destinationURL.appendingPathComponent("template-prefix", isDirectory: true)
+        let extractedTemplateURL = extractedRootURL.appendingPathComponent("template-prefix", isDirectory: true)
+        var preservedTemplateURL: URL?
+        if fm.fileExists(atPath: existingTemplateURL.path) && !fm.fileExists(atPath: extractedTemplateURL.path) {
+            let stashURL = stagingURL.appendingPathComponent(".preserved-template-prefix", isDirectory: true)
+            try fm.moveItem(at: existingTemplateURL, to: stashURL)
+            preservedTemplateURL = stashURL
+        }
+
         if fm.fileExists(atPath: destinationURL.path) {
             try fm.removeItem(at: destinationURL)
         }
         try fm.moveItem(at: extractedRootURL, to: destinationURL)
+        if let preservedTemplateURL {
+            try? fm.moveItem(at: preservedTemplateURL, to: destinationURL.appendingPathComponent("template-prefix", isDirectory: true))
+        }
 
         return (manifest: manifest, rootURL: destinationURL)
     }

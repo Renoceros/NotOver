@@ -1263,6 +1263,53 @@ struct NotOverCoreTests {
         }
     }
 
+    @Test("EngineCatalogDownloader upgrades existing bundled engine when companion manifest digest changes and preserves template-prefix")
+    func installBundledEngineUpgradesOnDigestMismatch() async throws {
+        try await withTemporaryAppPaths { paths, sandboxURL in
+            let fm = FileManager.default
+            let bundledDir = sandboxURL.appendingPathComponent("BundledEngines", isDirectory: true)
+            let stagingRoot = sandboxURL.appendingPathComponent("EngineStage", isDirectory: true)
+            let engineDir = stagingRoot.appendingPathComponent("wine-test-r1", isDirectory: true)
+            try fm.createDirectory(at: bundledDir, withIntermediateDirectories: true)
+            try fm.createDirectory(at: engineDir.appendingPathComponent("wine/bin", isDirectory: true), withIntermediateDirectories: true)
+
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+
+            // Install v1 into user's Engines directory along with a warm template-prefix marker
+            let v1Manifest = makeTestEngineManifest(engineId: "wine-test-r1")
+            let installedDir = paths.enginesDirURL.appendingPathComponent("wine-test-r1", isDirectory: true)
+            let templateMarker = installedDir.appendingPathComponent("template-prefix/drive_c/marker.txt")
+            try fm.createDirectory(at: installedDir.appendingPathComponent("wine/bin", isDirectory: true), withIntermediateDirectories: true)
+            try fm.createDirectory(at: templateMarker.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("warm-prefix".utf8).write(to: templateMarker)
+            try encoder.encode(v1Manifest).write(to: installedDir.appendingPathComponent("manifest.json"))
+
+            // Bundle v2 with a different archiveSha256 (and no template-prefix in the archive)
+            var v2Manifest = v1Manifest
+            v2Manifest.provenance.archiveSha256 = String(repeating: "c", count: 64)
+            let v2ManifestData = try encoder.encode(v2Manifest)
+            try v2ManifestData.write(to: engineDir.appendingPathComponent("manifest.json"))
+            try v2ManifestData.write(to: bundledDir.appendingPathComponent("wine-test-r1.manifest.json"))
+            try Data("v2-binary".utf8).write(to: engineDir.appendingPathComponent("wine/bin/wine"))
+
+            let archiveURL = bundledDir.appendingPathComponent("wine-test-r1.tar.gz")
+            let tar = Process()
+            tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+            tar.arguments = ["-czf", archiveURL.path, "-C", stagingRoot.path, "wine-test-r1"]
+            try tar.run()
+            tar.waitUntilExit()
+            #expect(tar.terminationStatus == 0)
+
+            let downloader = EngineCatalogDownloader(paths: paths)
+            let updated = try await downloader.installBundledEnginesIfNeeded(from: bundledDir)
+            #expect(updated.count == 1)
+            #expect(updated.first?.manifest.provenance.archiveSha256 == String(repeating: "c", count: 64))
+            #expect(fm.fileExists(atPath: templateMarker.path))
+            #expect(try String(contentsOf: installedDir.appendingPathComponent("wine/bin/wine"), encoding: .utf8) == "v2-binary")
+        }
+    }
+
     @Test("NotOverRecipeService matches recipe-only .notover executables inside existing bottle drive_c")
     func matchRecipeExecutableInsideExistingBottle() async throws {
         try await withTemporaryAppPaths { paths, _ in

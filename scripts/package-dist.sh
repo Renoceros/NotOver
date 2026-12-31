@@ -16,7 +16,7 @@ if [[ -z "${DEVELOPER_DIR:-}" && -d "/Applications/Xcode.app/Contents/Developer"
 fi
 
 APP_VERSION="${1:-0.5.1}"
-APP_BUILD="${2:-12}"
+APP_BUILD="${2:-13}"
 ENGINE_ID="${NOTOVER_ENGINE_ID:-wine-11.23-arm64ec-fex-r1}"
 ENGINE_SRC="${HOME}/Library/Application Support/NotOver/Engines/${ENGINE_ID}"
 DIST_DIR="${REPO_ROOT}/dist"
@@ -152,6 +152,7 @@ DIST_APP="${STAGE_DIR}/NotOver.app"
 cp -R "$REPO_ROOT/build/NotOver.app" "$DIST_APP"
 mkdir -p "$DIST_APP/Contents/Resources/Engines"
 cp "$ENGINE_ARCHIVE" "$DIST_APP/Contents/Resources/Engines/${ENGINE_ID}.tar.gz"
+cp "$ENGINE_SRC/manifest.json" "$DIST_APP/Contents/Resources/Engines/${ENGINE_ID}.manifest.json"
 find "$DIST_APP" -name '._*' -delete
 xattr -cr "$DIST_APP" || true
 
