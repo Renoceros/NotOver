@@ -16,7 +16,7 @@ if [[ -z "${DEVELOPER_DIR:-}" && -d "/Applications/Xcode.app/Contents/Developer"
 fi
 
 APP_VERSION="${1:-0.5.1}"
-APP_BUILD="${2:-13}"
+APP_BUILD="${2:-14}"
 ENGINE_ID="${NOTOVER_ENGINE_ID:-wine-11.23-arm64ec-fex-r1}"
 ENGINE_SRC="${HOME}/Library/Application Support/NotOver/Engines/${ENGINE_ID}"
 DIST_DIR="${REPO_ROOT}/dist"

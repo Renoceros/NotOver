@@ -177,8 +177,6 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
   <string>${SPARKLE_FEED_URL}</string>
   <key>SUPublicEDKey</key>
   <string>${SPARKLE_PUBLIC_KEY}</string>
-  <key>SUEnableInstallerStatusService</key>
-  <true/>
   <key>SUScheduledCheckInterval</key>
   <integer>86400</integer>
 </dict>
